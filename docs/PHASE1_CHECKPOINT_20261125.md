@@ -44,7 +44,7 @@ for archive in checkpoint-download/history-*.tar.zst; do tar -xf "$archive"; don
 
 ## 恢复 CNN32
 
-本次记录环境为 Python 3.11.15、PyTorch 2.13.0、Apple Silicon MPS。先安装依赖并确认 MPS 可用。已配置好的本机训练环境可直接使用原虚拟环境。
+发布断点记录的环境为 Python 3.11.15、PyTorch 2.13.0、Apple Silicon MPS。在 Apple Silicon 上恢复时，可沿用以下环境配置。
 
 ```sh
 cd training
@@ -60,6 +60,16 @@ run=data/training-runs/phase1-course-20261125-restart-original
 .venv/bin/python -u -m quoridor_lab.phase1_curriculum --root "${run}-level2" --architecture cnn32
 ```
 
+Windows 上可在启用了 NVIDIA CUDA 的 WSL 中，从仓库的 `training/` 目录运行。以下命令使用 WSL 里已安装 CUDA 版 PyTorch 的 Python 环境。
+
+```sh
+python -c 'import torch; print(torch.ones(1, device="cuda").item(), torch.cuda.get_device_name())'
+run=data/training-runs/phase1-course-20261125-restart-original
+python -u -m quoridor_lab.phase1_curriculum --root "${run}-level2" --architecture cnn32 --device cuda
+```
+
+`--device` 支持 `cuda`、`mps`、`cpu` 和 `auto`。省略时沿用断点上最近一次训练的设备。更换设备时，从同一 `latest.pt` 恢复模型、Adam 状态、未完对局和评估进度。新日志记录实际设备与 PyTorch 版本，原始配置继续用于校验冻结课程。不同后端的浮点计算和采样可能让后续棋局出现差异。
+
 如要恢复自动课程调度，在 CNN32 已开始采样后，从另一终端的 `training` 目录启动：
 
 ```sh
@@ -68,6 +78,8 @@ run=data/training-runs/phase1-course-20261125-restart-original
   --level1 data/training-runs/phase1-level1-random-special-20261125 \
   --pilot data/training-runs/phase1-search-20261124 --original-gates-only
 ```
+
+在 Windows / WSL 的上述 CUDA 环境中，使用该环境的 Python，并在调度命令末尾加上 `--cnn32-device cuda`。后续新开的 CNN32 训练进程会使用同一设备参数，MLP 沿用自己的设备配置。
 
 ## 核心模型 SHA-256
 

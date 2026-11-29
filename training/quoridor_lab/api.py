@@ -14,6 +14,8 @@ from .rules import Action, State
 from .env import QuoridorEnv
 from .opponents import RemoteExpert, LocalPolicy, RemoteError
 from .records import RecordStore
+from .local_models import configured_models, MODEL_SLOTS
+from .search import SearchAgent
 
 
 class Query(BaseModel):
@@ -42,11 +44,15 @@ def create_app(remote=None, agents=None, record_dir=None, training_dir=None, tra
     remote = remote or RemoteExpert()
     sessions = {}
     sessions_lock = threading.RLock()
-    # Additional local policies can be injected as {id: policy}, each exposing
-    # choose(State) -> Decision. Model slots are deliberately unavailable by default.
+    training_dir = Path(training_dir or Path(remote.data_dir) / "training-runs")
+    # Additional local agents may override entries with choose(State) -> Decision.
     custom_ids = set(agents or {})
     policies = {"shortest": LocalPolicy("shortest"), "random": LocalPolicy("random")}
+    policies.update({f"search_{level}": SearchAgent(level) for level in sorted(SearchAgent.difficulties)})
+    policies["search"] = policies["search_medium"]
+    policies.update(configured_models(training_dir))
     policies.update(agents or {})
+    legacy_models = {"dl": "mlp", "rl": "cnn"}
     policy_lock = threading.RLock()
 
     @asynccontextmanager
@@ -65,10 +71,10 @@ def create_app(remote=None, agents=None, record_dir=None, training_dir=None, tra
     from .dataset_paths import default_manifest
     from .training_control import TrainingController, install_control_routes
     install_training_routes(app, TrainingMonitor(
-        training_dir or Path(remote.data_dir) / "training-runs",
+        training_dir,
         training_corpus or default_manifest().with_name("episodes.jsonl"),
     ))
-    install_control_routes(app, TrainingController(training_dir or Path(remote.data_dir) / "training-runs"))
+    install_control_routes(app, TrainingController(training_dir))
 
     @app.get("/records")
     def list_records():
@@ -154,15 +160,17 @@ def create_app(remote=None, agents=None, record_dir=None, training_dir=None, tra
 
     @app.get("/agents")
     def list_agents():
-        ids = list(dict.fromkeys(["shortest", "random", "dl", "rl", "search", *policies]))
-        return {"agents": [{"id": name, "available": name in policies,
+        ids = list(dict.fromkeys(["shortest", "random", *MODEL_SLOTS, "search", *policies, *legacy_models]))
+        return {"agents": [{"id": name, "available": name in policies or legacy_models.get(name) in policies,
                             "kind": "baseline" if name in {"shortest", "random"} and name not in custom_ids else "custom"}
                            for name in ids]}
 
     @app.post("/agents/{agent_id}/move")
     def agent_move(agent_id: str, query: Query):
         if agent_id not in policies:
-            raise HTTPException(503 if agent_id in {"dl", "rl", "search"} else 404,
+            agent_id = legacy_models.get(agent_id, agent_id)
+        if agent_id not in policies:
+            raise HTTPException(503 if agent_id in MODEL_SLOTS or agent_id == "search" else 404,
                                 "Agent is not configured")
         try:
             current = State.from_moves(query.moves)

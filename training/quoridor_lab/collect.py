@@ -18,6 +18,8 @@ from .quality import e2_quality
 
 DEFERRED_RETRY_DELAY = 30
 MAX_DEFERRED_RETRY_DELAY = 300
+DEFERRED_MOVE_FAILURES = {"illegal_response", "suspect_e2", "e2_service_unhealthy"}
+RETRYABLE_TRANSPORT_FAILURES = {"connection", "transport"}
 
 
 def _retry_file_access(operation, *args, **kwargs):
@@ -112,6 +114,14 @@ def collect(opponent, *, output="data/collection", games=1, policy="shortest", s
     transitions_path = root / "transitions.jsonl"
     retry_log_lock = Lock()
 
+    def defer_move_failure(failure):
+        return bool(request_lanes and defer_illegal_responses and (
+            failure.kind in DEFERRED_MOVE_FAILURES or (
+                abandon_after_retries is not None and retry_transient
+                and failure.retryable and failure.kind in RETRYABLE_TRANSPORT_FAILURES
+            )
+        ))
+
     def choose_remote(expert, state, difficulty, options, episode_id):
         illegal_attempts = 0
         retried_transport = False
@@ -128,7 +138,10 @@ def collect(opponent, *, output="data/collection", games=1, policy="shortest", s
                             'observed_at': datetime.now(timezone.utc).isoformat(),
                             'quality': exc.diagnostics['quality'], 'diagnostics': exc.diagnostics,
                         })
-                if retry_transient and exc.retryable and exc.kind in {"connection", "transport"} and not retried_transport:
+                # The pending queue counts each failed transport attempt toward
+                # the ply's budget. A hidden immediate retry would double it.
+                if (retry_transient and exc.retryable and exc.kind in RETRYABLE_TRANSPORT_FAILURES
+                    and not retried_transport and not defer_move_failure(exc)):
                     retried_transport = True
                     with retry_log_lock:
                         _append(root / "transport-retries.jsonl", {
@@ -137,7 +150,7 @@ def collect(opponent, *, output="data/collection", games=1, policy="shortest", s
                         })
                     continue
                 retry_limit = max(1, illegal_move_retries) if exc.kind == 'suspect_e2' else illegal_move_retries
-                if exc.kind not in {"illegal_response", "suspect_e2"} or illegal_attempts >= retry_limit:
+                if exc.kind not in DEFERRED_MOVE_FAILURES or illegal_attempts >= retry_limit:
                     raise
                 illegal_attempts += 1
                 with retry_log_lock:
@@ -315,7 +328,7 @@ def collect(opponent, *, output="data/collection", games=1, policy="shortest", s
                 error["diagnostics"] = exc.diagnostics
             if error["kind"] == "time_limit":
                 expired = True
-            elif defer_illegal_responses and request_lanes and error["kind"] == "illegal_response":
+            elif isinstance(exc, RemoteError) and defer_move_failure(exc):
                 checkpoint["deferred_error"] = {
                     "ply": len(state.history), "difficulty": difficulty, **error,
                     "observed_at": datetime.now(timezone.utc).isoformat(), "diagnostics": exc.diagnostics,
@@ -381,13 +394,16 @@ def collect(opponent, *, output="data/collection", games=1, policy="shortest", s
             episode_id = saved["episode_id"]
             if episode_id not in abandoned:
                 state = State.from_moves(saved["moves"])
+                failure = saved.get("deferred_error", {"kind": "illegal_response"})
+                reason = ("transport_retry_limit" if failure["kind"] in RETRYABLE_TRANSPORT_FAILURES
+                          else "illegal_response_retry_limit")
                 result = {
                     "schema_version": 1, "episode_id": episode_id, "config": saved["config"],
                     "started_at": saved["started_at"], "finished_at": datetime.now(timezone.utc).isoformat(),
-                    "status": "abandoned", "winner": None, "finished_reason": "illegal_response_retry_limit",
+                    "status": "abandoned", "winner": None, "finished_reason": reason,
                     "teacher_reward": None, "ply_count": len(saved["moves"]), "moves": saved["moves"],
                     "final": state.to_dict(), "retry_count": count, "retry_limit": abandon_after_retries,
-                    "error": saved.get("deferred_error", {"kind": "illegal_response"}),
+                    "error": failure,
                 }
                 if "game_number" in saved:
                     result["game_number"] = saved["game_number"]
@@ -483,9 +499,7 @@ def collect(opponent, *, output="data/collection", games=1, policy="shortest", s
             try:
                 return choose_remote(expert, state, difficulty, options, episode_id)
             except RemoteError as failure:
-                if failure.kind != "time_limit" and not (
-                    defer_illegal_responses and failure.kind == "illegal_response"
-                ):
+                if failure.kind != "time_limit" and not defer_move_failure(failure):
                     expert.request_gate.stopped.set()
                 raise
 
@@ -509,7 +523,7 @@ def collect(opponent, *, output="data/collection", games=1, policy="shortest", s
             except StopIteration as done:
                 result, failure = done.value
                 if failure:
-                    if defer_illegal_responses and failure["kind"] == "illegal_response":
+                    if "game_index" in failure:  # The game checkpointed a deferred failure.
                         episode_id = failure["episode_id"]
                         ply, count = retry_counts.get(episode_id, (-1, 0))
                         count = count + 1 if ply == failure["ply"] else 1

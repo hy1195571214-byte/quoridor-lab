@@ -101,25 +101,25 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual(calls[0]['moves'],calls[1]['moves'])
                 expert.close()
 
-    def test_circuit_stops_real_collector_before_abandonment(self):
+    def test_repeated_illegal_e2_retries_same_game_without_stopping(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); calls=[]
-            with patch('quoridor_lab.opponents.socketio.Client',side_effect=[self.client('e2',calls) for _ in range(6)]), \
+            clients = [self.client('e2', calls) for _ in range(6)] + [self.client('e8', calls)]
+            with patch('quoridor_lab.opponents.socketio.Client',side_effect=clients), \
                  patch('quoridor_lab.collect.DEFERRED_RETRY_DELAY',0):
                 expert=RemoteExpert(data_dir=root/'identity',cache=False,request_gate=RequestGate(0))
                 try:
-                    result=collect(expert,output=root/'run',games=1,opening=['e2'],max_plies=5,
+                    result=collect(expert,output=root/'run',games=1,opening=['e2'],max_plies=2,
                                    remote_sides=('master','master'),request_lanes=[expert],games_per_connection=1,
                                    illegal_move_retries=2,defer_illegal_responses=True,drain_pending=True,
                                    abandon_after_retries=4,progress=lambda _:None)
                 finally:expert.close()
-            self.assertEqual(result['error']['kind'],'e2_service_unhealthy')
+            self.assertIsNone(result['error'])
             self.assertEqual(result['abandoned_games'],0)
-            self.assertEqual(len(calls),6)
-            self.assertFalse((root/'run/transitions.jsonl').exists())
-            [checkpoint]=list((root/'run/pending').glob('*.json'))
-            self.assertEqual(json.loads(checkpoint.read_text())['moves'],['e2'])
-            self.assertTrue(expert.request_gate.stopped.is_set())
+            self.assertEqual([request['moves'] for request in calls], ['e2'] * 7)
+            [episode] = result['episodes']
+            self.assertEqual(episode['moves'], ['e2', 'e8'])
+            self.assertFalse(expert.request_gate.stopped.is_set())
 
     def test_healthy_other_lane_does_not_hide_a_persistently_faulty_lane(self):
         from quoridor_lab.opponents import RemoteError
@@ -136,7 +136,7 @@ class RecoveryTests(unittest.TestCase):
                     self.assertEqual(raised.exception.diagnostics['e2_lane_fault_streak'],i+1)
                 bad.close();good.close()
 
-    def test_shared_circuit_pauses_repeated_illegal_e2_across_lanes(self):
+    def test_shared_streak_flags_repeated_illegal_e2_across_lanes(self):
         from quoridor_lab.opponents import RemoteError
         with tempfile.TemporaryDirectory() as tmp:
             calls=[]; gate=RequestGate(0)
@@ -197,21 +197,27 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(event['status'],'quarantined')
             bad.disconnect.assert_called_once()
 
-    def test_persistent_suspect_pauses_without_abandonment_or_replacement(self):
+    def test_persistent_suspect_is_archived_and_replaced_without_stopping(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); calls=[]
-            with patch('quoridor_lab.opponents.socketio.Client',side_effect=[self.client('e2',calls) for _ in range(3)]):
+            clients = [self.client('e2', calls) for _ in range(3)] + [self.client('e4', calls)]
+            with patch('quoridor_lab.opponents.socketio.Client',side_effect=clients):
                 expert=RemoteExpert(data_dir=root/'identity',cache=False,request_gate=RequestGate(0))
                 try: result=self.run_collect(root,expert)
                 finally: expert.close()
-            self.assertEqual(result['error']['kind'],'suspect_e2')
-            self.assertEqual(len(calls),3)
-            self.assertEqual(result['abandoned_games'],0)
-            self.assertFalse((root/'run/transitions.jsonl').exists())
-            [checkpoint]=list((root/'run/pending').glob('*.json'))
-            self.assertEqual(json.loads(checkpoint.read_text())['moves'],['e2','e8','e3','e7'])
+            self.assertIsNone(result['error'])
+            self.assertEqual(len(calls),4)
+            self.assertEqual(result['abandoned_games'],1)
+            abandoned = json.loads((root/'run/abandoned-games.jsonl').read_text())
+            self.assertEqual(abandoned['moves'], ['e2', 'e8', 'e3', 'e7'])
+            self.assertEqual(abandoned['error']['kind'], 'suspect_e2')
+            [episode] = result['episodes']
+            self.assertEqual(episode['config']['replaces_episode_id'], abandoned['episode_id'])
+            self.assertEqual(episode['moves'], ['e2', 'e8', 'e3', 'e7', 'e4'])
+            [transition] = (root/'run/transitions.jsonl').read_text().splitlines()
+            self.assertEqual(json.loads(transition)['notation'], 'e4')
             self.assertEqual(len((root/'run/e2-events.jsonl').read_text().splitlines()),3)
-            self.assertTrue(expert.request_gate.stopped.is_set())
+            self.assertFalse(expert.request_gate.stopped.is_set())
 
     def test_illegal_e2_uses_new_session_on_next_attempt(self):
         with tempfile.TemporaryDirectory() as tmp:

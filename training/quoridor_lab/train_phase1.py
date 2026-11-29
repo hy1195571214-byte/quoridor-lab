@@ -32,10 +32,26 @@ class ActorCritic(nn.Module):
         self.encoder = policy[:-1]
         self.actor = policy[-1]
         self.critic = nn.Linear(self.actor.in_features, 1)
+        self.register_buffer("endgame_weights", None)
+        self.register_buffer("goal_defense_weights", None)
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        weights = state_dict.get(prefix + "endgame_weights")
+        self.endgame_weights = self.actor.weight.new_empty(2) if weights is not None else None
+        defense = state_dict.get(prefix + "goal_defense_weights")
+        self.goal_defense_weights = self.actor.weight.new_empty(2) if defense is not None else None
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def forward(self, boards, masks):
         features = self.encoder(boards)
-        logits = self.actor(features).masked_fill(~masks, -torch.inf)
+        logits = self.actor(features)
+        if self.endgame_weights is not None:
+            from .endgame_features import adjust_logits
+            logits = adjust_logits(logits, boards, masks, self.endgame_weights)
+        if self.goal_defense_weights is not None:
+            from .goal_defense import adjust_goal_defense
+            logits = adjust_goal_defense(logits, boards, masks, self.goal_defense_weights)
+        logits = logits.masked_fill(~masks, -torch.inf)
         return logits, self.critic(features).squeeze(-1)
 
 

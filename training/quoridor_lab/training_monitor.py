@@ -274,6 +274,10 @@ def install_training_routes(app, monitor):
         return JSONResponse({"runs": sorted(runs, key=lambda item: item.get("updated_at", ""), reverse=True),
                              "phase1_demonstrations": phase1.demonstrations(), "phase1_course": phase1.course()})
 
+    @app.get("/training/arena")
+    def arena_results():
+        return {"phase1_course": phase1.course(include_selfplay=True)}
+
     @app.get("/training/runs/{run_id}")
     def run_detail(run_id: str):
         if run_id.startswith(PREFIX):

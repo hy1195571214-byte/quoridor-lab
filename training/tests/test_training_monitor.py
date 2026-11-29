@@ -22,6 +22,44 @@ from quoridor_lab.training_monitor import TrainingJournal, TrainingMonitor, inst
 
 @unittest.skipUnless(torch is not None, 'Install learning dependencies for checkpoint tests')
 class TrainingMonitorTests(unittest.TestCase):
+    def test_arena_lists_completed_selfplay_rounds_and_refreshes_after_publication(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            course = root / "course"
+            course.mkdir()
+            (course / "course.json").write_text(json.dumps({
+                "protocol": "phase1-course-v1", "wall_full_arena": {"ratings": [["bfs", 1500]]},
+            }))
+
+            def publish(number, status):
+                round_dir = course / f"phase3-selfplay/round-{number:02d}"
+                round_dir.mkdir(parents=True, exist_ok=True)
+                (round_dir / "results.json").write_text(json.dumps({
+                    "round": number, "status": status, "games": 3200, "matches": ["raw game evidence"],
+                    "results": {"mlp": {"guarded": {
+                        "elo": 1685.65, "delta_elo": 4.19, "misses": 0, "opportunities": 435,
+                        "truncated": 0, "promoted": False, "internal_key": "omit",
+                    }}},
+                }))
+
+            publish(9, "evaluated")
+            publish(35, "evaluated")
+            publish(36, "evaluating")
+            app = FastAPI()
+            install_training_routes(app, TrainingMonitor(root, root / "episodes.jsonl"))
+            with TestClient(app) as client:
+                board = client.get("/training/arena").json()["phase1_course"]
+                self.assertEqual(board["wall_full_arena"]["ratings"], [["bfs", 1500]])
+                self.assertEqual([item["round"] for item in board["selfplay_rounds"]], [35, 9])
+                self.assertEqual(board["selfplay_rounds"][0], {"round": 35, "games": 3200, "entries": [{
+                    "architecture": "mlp", "mode": "guarded", "elo": 1685.65, "delta_elo": 4.19,
+                    "misses": 0, "opportunities": 435, "truncated": 0, "promoted": False,
+                }]})
+                publish(36, "evaluated")
+                updated = client.get("/training/arena").json()["phase1_course"]
+                self.assertEqual([item["round"] for item in updated["selfplay_rounds"]], [36, 35, 9])
+                self.assertNotIn("selfplay_rounds", client.get("/training/runs").json()["phase1_course"])
+
     def test_phase1_poll_reuses_completed_log_and_reloads_after_append(self):
         from quoridor_lab import phase1_monitor
 

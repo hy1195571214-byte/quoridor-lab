@@ -32,6 +32,7 @@ import {
   XMarkIcon,
   Cog6ToothIcon,
   ChartBarIcon,
+  TrophyIcon,
 } from "@heroicons/react/24/outline";
 import {
   BackwardIcon,
@@ -44,6 +45,7 @@ import ResultCard from "./components/ResultCard.jsx";
 import ClipDialog from "./components/ClipDialog.jsx";
 import Lobby from "./components/Lobby.jsx";
 import TrainingDashboard from "./components/TrainingDashboard.jsx";
+import ArenaLeaderboard from "./components/ArenaLeaderboard.jsx";
 import { applyAction, notation, replay } from "./game/rules.js";
 import { agentRegistry, createAgentRunner, httpAgent } from "./game/agents.js";
 import {
@@ -68,18 +70,29 @@ import {
 } from "./game/preferences.js";
 import "./styles.css";
 
-for (const id of ["dl", "rl", "search"])
-  agentRegistry.register(id, httpAgent(`/api/agents/${id}/move`));
+const apiBase = location.protocol === "file:" ? "http://127.0.0.1:8765" : "/api";
+const modelStrategies = ["mlp", "cnn"];
+const remoteStrategies = [...modelStrategies, "search"];
+const defaultEndpoints = Object.fromEntries(
+  remoteStrategies.map(id => [id, `${apiBase}/agents/${id}/move`]),
+);
+for (const id of remoteStrategies)
+  agentRegistry.register(id, httpAgent(defaultEndpoints[id]));
 const selectedRun = "selected310-cnn32-seed0";
 agentRegistry.register(selectedRun, httpAgent(`http://127.0.0.1:8766/agents/${selectedRun}/move`));
 const strategyNames = {
   [selectedRun]: "精选 310 盘 · CNN32",
   shortest: "最短路基线",
   random: "随机基线",
-  dl: "深度学习",
-  rl: "强化学习",
+  mlp: "MLP",
+  cnn: "CNN",
   search: "搜索型 AI",
 };
+function currentStrategy(id) {
+  if (id === "dl") return "mlp";
+  if (id === "rl") return "cnn";
+  return id;
+}
 const recordsKey = "quoridor.saved-records.v1";
 const legacyRecordsKey = "barricade.saved-records.v1";
 function currentRoute() {
@@ -222,10 +235,11 @@ function Sidebar({ navigate, path }) {
         <strong>Quoridor Lab</strong>
       </a>
       <nav>
-        {[[HomeIcon, t("对局"), "/"], [ChartBarIcon, t("训练看板"), "/training"]].map(([Icon, text, href]) => (
+        {[[HomeIcon, t("对局"), "/"], [ChartBarIcon, t("训练看板"), "/training"], [TrophyIcon, t("Arena Elo 排行"), "/arena"]].map(([Icon, text, href]) => (
           <a
             key={href}
             className={path === href ? "active" : ""}
+            aria-current={path === href ? "page" : undefined}
             href={href}
             onClick={(event) => {
               event.preventDefault();
@@ -522,13 +536,10 @@ export default function App() {
   const [computerStarted, setComputerStarted] = useState(false);
   const [savedRecords, setSavedRecords] = useState(readRecords);
   const savedId = useRef(null);
-  const [endpoints, setEndpoints] = useState(() =>
-    readPreference("agentEndpoints", {
-      dl: `${location.protocol === "file:" ? "http://127.0.0.1:8765" : "/api"}/agents/dl/move`,
-      rl: `${location.protocol === "file:" ? "http://127.0.0.1:8765" : "/api"}/agents/rl/move`,
-      search: `${location.protocol === "file:" ? "http://127.0.0.1:8765" : "/api"}/agents/search/move`,
-    }),
-  );
+  const [endpoints, setEndpoints] = useState(() => ({
+    ...defaultEndpoints,
+    ...readPreference("agentEndpoints", {}),
+  }));
   const [human, setHuman] = useState(1);
   const [strategy, setStrategy] = useState("shortest");
   const [searchDifficulty, setSearchDifficulty] = useState(() =>
@@ -536,7 +547,6 @@ export default function App() {
       readPreference("searchDifficulty", savedSearchDifficulty({ endpoints })),
     ),
   );
-  const apiBase = location.protocol === "file:" ? "http://127.0.0.1:8765" : "/api";
   const searchEndpoint = resolveSearchEndpoint(endpoints, searchDifficulty, apiBase);
   const [thinking, setThinking] = useState(false);
   const [aiError, setAiError] = useState("");
@@ -577,6 +587,7 @@ export default function App() {
     Boolean(aiError) ||
     (isComputer && state.turn !== human);
   function strategyLabel(id, difficulty = searchDifficulty) {
+    id = currentStrategy(id);
     return id === "search"
       ? t("搜索型 AI · {difficulty}", {
           difficulty: t(SEARCH_DIFFICULTIES[normalizeSearchDifficulty(difficulty)]),
@@ -631,9 +642,8 @@ export default function App() {
   }, [isGame, isReplay]);
 
   useEffect(() => {
-    for (const id of ["dl", "rl"])
-      if (endpoints[id]?.trim())
-        agentRegistry.register(id, httpAgent(endpoints[id].trim()));
+    for (const id of modelStrategies)
+      agentRegistry.register(id, httpAgent(endpoints[id]?.trim() || defaultEndpoints[id]));
     if (searchEndpoint) agentRegistry.register("search", httpAgent(searchEndpoint));
   }, [endpoints, searchEndpoint]);
   useEffect(() => {
@@ -717,8 +727,9 @@ export default function App() {
       navigate(entry.mode === "computer" ? "/computer" : "/local");
       savedId.current = entry.id;
       if (entry.mode === "computer") {
-        const id = strategyNames[entry.strategy] ? entry.strategy : "shortest";
-        const urls = entry.endpoints || endpoints;
+        const savedStrategy = currentStrategy(entry.strategy);
+        const id = Object.hasOwn(strategyNames, savedStrategy) ? savedStrategy : "shortest";
+        const urls = { ...defaultEndpoints, ...(entry.endpoints || endpoints) };
         const level = savedSearchDifficulty(entry);
         setHuman(entry.human === 2 ? 2 : 1);
         setStrategy(id);
@@ -727,7 +738,7 @@ export default function App() {
         const url = id === "search"
           ? resolveSearchEndpoint(urls, level, apiBase)
           : urls[id];
-        if (["dl", "rl", "search"].includes(id) && url)
+        if (remoteStrategies.includes(id) && url)
           agentRegistry.register(id, httpAgent(url));
         setComputerStarted(true);
       }
@@ -1472,6 +1483,8 @@ export default function App() {
         </div>
       ) : path === "/training" ? (
         <TrainingDashboard navigate={navigate} />
+      ) : path === "/arena" ? (
+        <ArenaLeaderboard navigate={navigate} />
       ) : isGame ? (
         <main
           className={`game-stage ${isReplay ? "with-sidebar replay-stage" : ""}`}
@@ -1763,9 +1776,6 @@ export default function App() {
               {Object.entries(strategyNames).map(([id, name]) => (
                 <option key={id} value={id}>
                   {t(name)}
-                  {["dl", "rl"].includes(id)
-                    ? t("（需配置服务）")
-                    : ""}
                 </option>
               ))}
             </select>
@@ -1804,7 +1814,7 @@ export default function App() {
                 </p>
               </div>
             )}
-            {["dl", "rl", "search"].includes(strategy) && (
+            {remoteStrategies.includes(strategy) && (
               <label className="field-label">
                 {t("策略服务地址")}
                 <input
@@ -1820,24 +1830,22 @@ export default function App() {
                         : strategy]: event.target.value,
                     })
                   }
-                  placeholder="http://127.0.0.1:8000/move"
+                  placeholder={defaultEndpoints[strategy]}
                 />
               </label>
             )}
-            {strategy !== "search" && (
+            {!remoteStrategies.includes(strategy) && strategy !== selectedRun && (
               <p className="integration-note">
-                {t(
-                  "最短路和随机策略是基线测试；深度学习、强化学习和搜索策略需要接入你自己的服务。",
-                )}
+                {t("最短路和随机策略是基线。")}
               </p>
             )}
             <button
               className="primary full-width"
               onClick={() => {
-                if (["dl", "rl", "search"].includes(strategy)) {
+                if (remoteStrategies.includes(strategy)) {
                   const url = strategy === "search"
                     ? searchEndpoint
-                    : endpoints[strategy]?.trim();
+                    : endpoints[strategy]?.trim() || defaultEndpoints[strategy];
                   if (!url) {
                     notify("请填写策略服务地址。");
                     return;
@@ -1917,7 +1925,7 @@ export default function App() {
                 <h2>{t("AI 接口")}</h2>
                 <p>
                   {t(
-                    "支持浏览器策略、Web Worker 和本地 HTTP 服务。深度学习、强化学习与搜索型 AI 共用 209 个动作编号和合法动作掩码。",
+                    "支持浏览器策略、Web Worker 和本地 HTTP 服务。MLP、CNN 与搜索型 AI 共用 209 个动作编号和合法动作掩码。",
                   )}
                 </p>
                 <button
@@ -2043,7 +2051,7 @@ export default function App() {
               ))}
           </div>
           <p className="integration-note">
-            {t("学习与搜索模型需先配置本地服务。最短路基线仅给出走棋建议。")}
+            {t("MLP 和 CNN 通过本地模型服务分析局面。")}
           </p>
         </Modal>
       )}

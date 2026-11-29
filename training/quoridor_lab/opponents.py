@@ -307,7 +307,7 @@ class RemoteExpert:
                                                        'next_transport': self._recovery_transport or self.transport}
                     self.close()  # Retry on a new session, retaining the same identity and history.
                     unhealthy = self._record_e2_fault(response_diagnostics)
-                raise RemoteError('Repeated illegal e2 across fresh sessions; collection must pause' if unhealthy
+                raise RemoteError('Repeated illegal e2 across fresh sessions' if unhealthy
                                   else f"Illegal expert response: {action.notation}",
                                   kind='e2_service_unhealthy' if unhealthy else "illegal_response", diagnostics={
                                       **response_diagnostics,
@@ -362,7 +362,7 @@ class RemoteExpert:
                 except RemoteError as exc:
                     details = {**response_diagnostics, 'quality': quality,
                                'verification_error': {'kind': exc.kind, 'diagnostics': exc.diagnostics}}
-                    if exc.kind == 'illegal_response':
+                    if exc.kind in {'illegal_response', 'e2_service_unhealthy'}:
                         if self.transport != 'websocket':
                             self._recovery_transport = 'websocket'
                         details['recovery'] = {'connection_reset': True,

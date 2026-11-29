@@ -12,7 +12,7 @@ export default defineConfig({
     host: "127.0.0.1",
     proxy: {
       "/api": {
-        target: "http://127.0.0.1:8765",
+        target: `http://127.0.0.1:${process.env.QUORIDOR_API_PORT || 8765}`,
         rewrite: (path) => path.replace(/^\/api/, ""),
       },
     },

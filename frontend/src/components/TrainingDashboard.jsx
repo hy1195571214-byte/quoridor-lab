@@ -263,7 +263,10 @@ export default function TrainingDashboard({ navigate }) {
   return <main className="training-page with-sidebar">
     <header className="training-heading">
       <div><a href="/" onClick={event => { event.preventDefault(); navigate("/"); }}>Quoridor Lab</a>
-        <h1>{t("训练看板")}{run?.is_smoke && <small className="training-smoke-label">{t("试运行")}</small>}</h1></div>
+        <h1>{t("训练看板")}{run?.is_smoke && <small className="training-smoke-label">{t("试运行")}</small>}</h1>
+        <a href="/arena" className="training-arena-link" onClick={event => { event.preventDefault(); navigate("/arena"); }}>
+          {t("Arena Elo 排行")} <ArrowTopRightOnSquareIcon aria-hidden="true" />
+        </a></div>
       <label className="training-run-select">{t("训练运行")}
         <select value={runId} onChange={event => selectRun(event.target.value)} disabled={!runs.length}>
           {!runs.length && <option value="">{t("尚未开始训练")}</option>}
@@ -370,7 +373,7 @@ export default function TrainingDashboard({ navigate }) {
     </div>
       </>}
       </div>
-      <TrainingRoadmap runs={runs} demonstrations={phase1Demonstrations} course={phase1Course} onSelectRun={selectRun} t={t} />
+      <TrainingRoadmap runs={runs} demonstrations={phase1Demonstrations} course={phase1Course} onSelectRun={selectRun} navigate={navigate} t={t} />
     </div>
   </main>;
 }

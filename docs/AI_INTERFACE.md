@@ -18,7 +18,9 @@ agentRegistry.register('my-model', httpAgent('http://127.0.0.1:8765/agents/my-mo
 
 ## Python 本地服务
 
-原有端点保持兼容。`POST /state` 接受 `{"moves":[...]}`，返回状态、行动掩码以及 `observation`（8×9×9）。`GET /agents` 列出可用的基线与未配置的 `dl`、`rl`、`search` 占位。`POST /agents/{id}/move` 接受相同的历史，返回 `action_id`、`notation` 等；未配置的模型返回 503。自定义本地策略可用 `create_app(agents={"my-model": policy})` 注入，`policy.choose(state)` 须返回带合法 `Action` 的 `Decision`。行动会在服务端再次验证。以上不启动训练，也不自动请求外部专家。
+`POST /state` 接受 `{"moves":[...]}`，返回状态、行动掩码以及 `observation`（8×9×9）。`GET /agents` 列出各策略及可用状态。`POST /agents/{id}/move` 接受相同的历史，返回 `action_id`、`notation` 等。未配置的模型返回 503。自定义本地策略可用 `create_app(agents={"my-model": policy})` 注入，`policy.choose(state)` 须返回带合法 `Action` 的 `Decision`。行动由服务端再次验证。
+
+MLP 和 CNN 的策略 ID 分别为 `mlp` 和 `cnn`。本地训练目录中的 `local-models.json` 可配置这两个入口，在顶层 `models` 对象下为每个入口填写 `checkpoint`（相对训练目录的路径）、`sha256`、`update` 和 `mode`（`direct`、`global` 或 `guarded`）。服务启动时加载检查点，`dl` 和 `rl` 分别作为 MLP 和 CNN 的兼容地址。
 
 ## 本地运行与测试
 

@@ -4,6 +4,8 @@ The public rules engine remains the reference implementation. A candidate wall
 which misses a player's existing goal path cannot disconnect that player.
 Only candidates touching that path need another reachability search.
 """
+from functools import lru_cache
+
 import numpy as np
 
 INPUT_PIPELINE = "bitset-path-v1"
@@ -61,17 +63,15 @@ def _goal_path(start, goal, edges):
     return vertical, horizontal
 
 
-def fast_action_mask(state):
-    mask = np.zeros(209, dtype=np.int8)
-    if state.winner is not None:
-        return mask
-    for row, col in state.legal_destinations():
-        mask[row * 9 + col] = 1
-    if state.remaining[state.turn - 1] <= 0:
-        return mask
+def _wall_anchors(square_bits):
+    return int.from_bytes(bytes((square_bits >> shift) & 255 for shift in range(0, 72, 9)), "little")
+
+
+@lru_cache(maxsize=2048)
+def _legal_wall_bits(pawns, walls):
     up, down, left, right = ALL ^ TOP, ALL ^ BOTTOM, ALL ^ LEFT, ALL ^ RIGHT
     h_walls = v_walls = 0
-    for kind, row, col in state.walls:
+    for kind, row, col in walls:
         anchor = row * 8 + col
         if kind == "h":
             h_walls |= 1 << anchor
@@ -82,30 +82,46 @@ def fast_action_mask(state):
             right &= ~V_EDGES[anchor]
             left &= ~(V_EDGES[anchor] << 1)
     edges = up, down, left, right
-    starts = tuple(1 << (row * 9 + col) for row, col in state.pawns)
+    starts = tuple(1 << (row * 9 + col) for row, col in pawns)
     goals = TOP, BOTTOM
     paths = tuple(_goal_path(start, goal, edges) for start, goal in zip(starts, goals))
     if any(path is None for path in paths):
-        return mask
+        return 0
     forbidden_h = h_walls | ((h_walls & ~ANCHOR_LEFT) >> 1) | ((h_walls & ~ANCHOR_RIGHT) << 1) | v_walls
     forbidden_v = v_walls | (v_walls >> 8) | ((v_walls << 8) & ANCHORS) | h_walls
-    for kind, forbidden, footprints, action_base in (("h", forbidden_h, H_EDGES, 81), ("v", forbidden_v, V_EDGES, 145)):
-        candidates = ANCHORS & ~forbidden
-        while candidates:
-            bit = candidates & -candidates
-            candidates ^= bit
+    wall_bits = 0
+    for component, (forbidden, footprints, shift) in enumerate(
+            ((forbidden_h, H_EDGES, 1), (forbidden_v, V_EDGES, 9))):
+        legal = ANCHORS & ~forbidden
+        first, second = (path[component] for path in paths)
+        touches_first = legal & _wall_anchors(first | (first >> shift))
+        touches_second = legal & _wall_anchors(second | (second >> shift))
+        affected = touches_first | touches_second
+        # Walls outside both path certificates cannot block either player.
+        while affected:
+            bit = affected & -affected
+            affected ^= bit
             anchor = bit.bit_length() - 1
             removed = footprints[anchor]
-            component = 0 if kind == "h" else 1
-            affected = tuple(bool(path[component] & removed) for path in paths)
-            if not any(affected):
-                mask[action_base + anchor] = 1
-                continue
-            candidate = ((up & ~(removed << 9), down & ~removed, left, right) if kind == "h" else
+            candidate = ((up & ~(removed << 9), down & ~removed, left, right) if component == 0 else
                          (up, down, left & ~(removed << 1), right & ~removed))
-            if all(not changed or _reachable(start, goal, candidate)
-                   for changed, start, goal in zip(affected, starts, goals)):
-                mask[action_base + anchor] = 1
+            if ((touches_first & bit and not _reachable(starts[0], goals[0], candidate))
+                    or (touches_second & bit and not _reachable(starts[1], goals[1], candidate))):
+                legal ^= bit
+        wall_bits |= legal << (64 * component)
+    return wall_bits
+
+
+def fast_action_mask(state):
+    mask = np.zeros(209, dtype=np.int8)
+    if state.winner is not None:
+        return mask
+    for row, col in state.legal_destinations():
+        mask[row * 9 + col] = 1
+    if state.remaining[state.turn - 1] > 0:
+        walls = _legal_wall_bits(state.pawns, state.walls)
+        mask[81:] = np.unpackbits(np.frombuffer(walls.to_bytes(16, "little"), dtype=np.uint8),
+                                  bitorder="little")
     return mask
 
 

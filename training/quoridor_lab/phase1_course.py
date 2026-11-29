@@ -13,7 +13,10 @@ import time
 import torch
 
 from .level1_arena import THRESHOLDS, passed
-from .phase1_curriculum import LEVEL_GATES, LEVEL_NAMES, LEVEL_POOLS, checkpoint, evaluation_openings, frozen_arena, local_stage_paths
+from .phase1_curriculum import (
+    LEVEL_GATES, LEVEL_NAMES, LEVEL_POOLS, TRAINING_DEVICES, checkpoint, evaluation_openings, frozen_arena,
+    local_stage_paths,
+)
 from .phase1_monitor import LOCK, PROGRESS, read_json, read_rows, writer_active
 from .train_level1 import archive, evaluate, sha256
 from .train_phase1 import ActorCritic
@@ -40,12 +43,20 @@ def checkpoint_info(path, level):
 def qualification_series(run, qualified):
     evaluations = [row for row in read_rows(run / "metrics.jsonl") if row.get("formal_eval")][-3:]
     gate = qualified["gate_policy"]
+    config = read_json(run / "config.json")
     if ({row.get("opening_bank") for row in evaluations} != {1, 2, 3} or
         evaluations[-1]["update"] != qualified["update"] or
         evaluations[-1]["formal_eval"] != qualified["scores"]):
         raise ValueError(f"Qualification is missing one of the three independently paired evaluations for {run}")
     for streak, row in enumerate(evaluations, 1):
         scores = row["formal_eval"]
+        if config.get("require_zero_truncation"):
+            expected = set(config["opponent_pool"]) | set(THRESHOLDS) | set(gate["wins"])
+            if not expected <= scores.keys() or any(
+                scores[name]["truncated"] or scores[name]["illegal"] or scores[name]["games"] != 200
+                for name in expected
+            ):
+                raise ValueError(f"Zero-truncation qualification is incomplete for {run}")
         if (row.get("gate_policy") != gate or row.get("qualifying_streak") != streak or
             not passed(scores, gate["wins"], gate["truncation_limit"],
                        truncation_limits=gate.get("truncation_limits")) or
@@ -70,6 +81,8 @@ def best_graded_checkpoint(run, level, qualified):
                 -max(scores[name]["truncation_rate"] for name in original), row["elo"])
 
     records = [row for row in read_rows(run / "metrics.jsonl") if row.get("formal_eval")]
+    if read_json(run / "config.json").get("require_zero_truncation"):
+        records = [row for row in records if row.get("evaluation_truncations") == 0]
     best = max(records, key=rank)
     checkpoint = checkpoint_info(run / f"checkpoint-{best['update']:05d}.pt", level)
     if checkpoint["update"] != best["update"] or checkpoint["scores"] != best["formal_eval"]:
@@ -131,9 +144,11 @@ def stage_plan(folder, level, arena_path, prior, stages, *, original_gates_only=
         atomic_json(path, plan)
 
 
-def launch(folder, architecture):
+def launch(folder, architecture, device=None):
     command = [sys.executable, "-u", "-m", "quoridor_lab.phase1_curriculum", "--root", str(folder),
                "--architecture", architecture]
+    if device is not None:
+        command.extend(("--device", device))
     with (folder / f"{architecture}.console.log").open("ab", buffering=0) as log:
         worker = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                   start_new_session=True)
@@ -219,7 +234,8 @@ def verify_adjusted_level1_mlp(root, level1, pilot):
     print(f"Level 1 MLP adjusted acceptance re-evaluated from update {update}", flush=True)
 
 
-def supervise(root, level1, pilot, poll_seconds, arena_workers, *, original_gates_only=False):
+def supervise(root, level1, pilot, poll_seconds, arena_workers, *, original_gates_only=False, cnn32_device=None,
+              stop_after_level=None):
     root.mkdir(parents=True, exist_ok=True)
     arena_path = root / "arena.json"
     frozen_arena(arena_path, level1, pilot)
@@ -270,9 +286,13 @@ def supervise(root, level1, pilot, poll_seconds, arena_workers, *, original_gate
                     failures[key] = failures.get(key, 0) + 1
                     if failures[key] >= 3:
                         raise RuntimeError(f"Level {level} {architecture} failed on three starts. See {folder}.")
-                workers[key] = launch(folder, architecture)
+                workers[key] = launch(folder, architecture, cnn32_device if architecture == "cnn32" else None)
             time.sleep(poll_seconds)
         stage.update(status="qualified", promotion=results)
+        if level == stop_after_level:
+            state["status"] = "paused"
+            publish()
+            return
         publish()
     state.update(status="arena", active_level=None)
     publish()
@@ -290,6 +310,9 @@ def main():
     parser.add_argument("--pilot", type=Path, required=True)
     parser.add_argument("--poll-seconds", type=float, default=10)
     parser.add_argument("--arena-workers", type=int, default=4)
+    parser.add_argument("--cnn32-device", choices=TRAINING_DEVICES, help="Execution device for CNN32 workers")
+    parser.add_argument("--stop-after-level", type=int, choices=range(1, len(LEVEL_NAMES) + 1),
+                        help="Pause the course once both architectures qualify at this level")
     parser.add_argument("--original-gates-only", action="store_true",
                         help="Use the original acceptance thresholds from Level 2 onward")
     parser.add_argument("--verify-adjusted-level1-mlp", action="store_true")
@@ -305,7 +328,8 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
             supervise(args.root, args.level1, args.pilot, args.poll_seconds, args.arena_workers,
-                      original_gates_only=args.original_gates_only)
+                      original_gates_only=args.original_gates_only, cnn32_device=args.cnn32_device,
+                      stop_after_level=args.stop_after_level)
         except BaseException as exc:
             status_path = args.root / "course.json"
             state = read_json(status_path)

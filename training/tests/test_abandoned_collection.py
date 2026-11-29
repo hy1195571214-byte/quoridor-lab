@@ -42,6 +42,46 @@ class AbandonedCollectionTests(unittest.TestCase):
         self.assertEqual(len(keys), len(set(keys)))
         return trace
 
+    def test_connection_failures_retry_only_the_affected_game_and_replace_at_limit(self):
+        for failures in (4, 5):
+            with self.subTest(failures=failures), tempfile.TemporaryDirectory() as tmp:
+                clock = VirtualClock()
+                root = Path(tmp)
+                checkpoint(root, clock, "connection-fault", number=1)
+                mirrored = [move.translate(str.maketrans("abcd", "ihgf")) for move in NEAR_WIN]
+                checkpoint(root, clock, "healthy", moves=mirrored, number=2)
+                attempts = []
+
+                def fail_connection(state):
+                    if state.history == tuple(NEAR_WIN):
+                        attempts.append(clock.elapsed)
+                        if len(attempts) <= failures:
+                            raise RemoteError("Connection closed", kind="connection", retryable=True)
+
+                lanes = [ScriptedExpert(clock, before_choose=fail_connection) for _ in range(2)]
+                lanes[1].request_gate = lanes[0].request_gate
+                with virtual_scheduler(clock):
+                    result = run_with_replacements(root, lanes[0], games=2,
+                                                   concurrent_games=2, request_lanes=lanes,
+                                                   completed_only=True)
+                self.assertIsNone(result["error"])
+                self.assertFalse(lanes[0].request_gate.stopped.is_set())
+                self.assertEqual(attempts, [0, 30, 90, 210, 450])
+                healthy, second = result["episodes"]
+                self.assertEqual(healthy["episode_id"], "healthy")
+                self.assertEqual(healthy["run_seconds"], 0)
+                archived = read_rows(root / "abandoned-games.jsonl")
+                if failures == 4:
+                    self.assertEqual(second["episode_id"], "connection-fault")
+                    self.assertFalse(archived)
+                else:
+                    [game] = archived
+                    self.assertEqual(game["episode_id"], "connection-fault")
+                    self.assertEqual(game["moves"], NEAR_WIN)
+                    self.assertEqual(game["finished_reason"], "transport_retry_limit")
+                    self.assertEqual(game["retry_count"], 5)
+                    self.assertEqual(second["config"]["replaces_episode_id"], game["episode_id"])
+
     def test_four_failed_rounds_can_still_finish_the_original_game(self):
         clock = VirtualClock()
         with tempfile.TemporaryDirectory() as tmp, virtual_scheduler(clock):

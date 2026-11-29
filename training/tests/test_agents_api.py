@@ -35,7 +35,14 @@ class AgentApiTests(unittest.TestCase):
                 entries = {entry['id']: entry for entry in client.get('/agents').json()['agents']}
                 self.assertTrue(entries['custom']['available'])
                 self.assertEqual(entries['shortest']['kind'], 'baseline')
+                for route in ('search', 'search_easy', 'search_medium', 'search_hard'):
+                    self.assertTrue(entries[route]['available'], route)
+                opening = client.post('/agents/search_hard/move', json={'moves': []})
+                self.assertEqual(opening.status_code, 200)
+                self.assertEqual(opening.json()['source'], 'search:hard')
                 self.assertFalse(entries['dl']['available'])
+                self.assertFalse(entries['mlp']['available'])
+                self.assertFalse(entries['cnn']['available'])
                 self.assertEqual(client.post('/agents/dl/move', json={'moves': []}).status_code, 503)
                 self.assertEqual(client.post('/agents/missing/move', json={'moves': []}).status_code, 404)
                 response = client.post('/agents/custom/move', json={'moves': ['e2']})
@@ -57,6 +64,19 @@ class AgentApiTests(unittest.TestCase):
                 entries = {entry['id']: entry for entry in client.get('/agents').json()['agents']}
                 self.assertEqual(entries['shortest']['kind'], 'custom')
                 self.assertEqual(client.post('/agents/shortest/move', json={'moves': []}).json()['source'], 'test')
+
+    def test_model_slots_and_legacy_routes_keep_their_architectures(self):
+        with tempfile.TemporaryDirectory() as folder:
+            policies = {
+                'mlp': FixedPolicy(Decision(Action.parse('e2'), 'mlp')),
+                'cnn': FixedPolicy(Decision(Action.parse('d1'), 'cnn')),
+            }
+            with TestClient(create_app(RemoteExpert(data_dir=folder), agents=policies)) as client:
+                entries = {entry['id']: entry for entry in client.get('/agents').json()['agents']}
+                for route, name in (('mlp', 'mlp'), ('cnn', 'cnn'), ('dl', 'mlp'), ('rl', 'cnn')):
+                    self.assertTrue(entries[route]['available'])
+                    response = client.post(f'/agents/{route}/move', json={'moves': []})
+                    self.assertEqual(response.json()['source'], name)
 
     def test_response_uses_validated_action(self):
         with tempfile.TemporaryDirectory() as folder:

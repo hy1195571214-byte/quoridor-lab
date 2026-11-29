@@ -38,6 +38,11 @@
 .training-episode-pages { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px; font-size: 12px; color: #a1a1aa; }
 .training-episode-pages button { border: 1px solid #3f3f46; border-radius: 7px; padding: 6px 9px; }
 .training-run-select { display: grid; gap: 7px; font-size: 12px; color: #a1a1aa; max-width: 380px; }
+.training-heading .training-arena-link { display: inline-flex; align-items: center; gap: 6px; color: #bfdbfe; }
+.training-arena-summary { margin: 14px 0 18px; }
+.training-arena-summary a { color: #bfdbfe; font-weight: 600; font-size: 13px; }
+.training-arena-summary a:hover { text-decoration: underline; }
+.training-arena-summary p { color: #a1a1aa; margin: 4px 0 0; font-size: 12px; }
 .training-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 24px; }
 .training-stats > div, .training-panel, .training-replay-panel {
   border: 1px solid #27272a;

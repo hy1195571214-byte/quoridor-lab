@@ -219,7 +219,8 @@
     $("backlogPolicy").textContent = [
       ...(config.drain_pending ? [abandonEnabled ? "优先续跑积压棋局。" : "积压优先已开启：先补完已有断点和出错棋局，再开新局。"] : []),
       ...(abandonEnabled ? ["同一局面连续失败超过 " + config.abandon_after_retries + " 轮后放弃并重开；替换新局可先启动，放弃棋局不计入完成目标。"] : []),
-      ...((config.drain_pending || abandonEnabled) ? ["非法应手冷却重试；明确限流时暂停。"] : []),
+      ...((config.drain_pending || abandonEnabled) ? ["非法应手冷却重试。明确限流时暂停。"] : []),
+      ...(abandonEnabled ? ["临时连接失败按单盘重连，达到弃局条件时补开。"] : []),
     ].join("");
     $("pause").hidden = !run.can_pause;
     const resumeSettings = $("resumeSettings");
@@ -254,7 +255,7 @@
         ? " · 当前局面连续失败 " + retry.count + " 轮 · "
           + (run.status !== "running" ? "恢复后按冷却时间续跑"
             : due > Date.now() ? "约 " + Math.ceil((due - Date.now()) / 1000) + " 秒后可重试" : "已到重试时间，等待队列")
-        : game.deferred ? " · 非法应手待补跑" : "";
+        : game.deferred ? " · 待重试" : "";
       const caption = "第 " + game.game_number + " 盘 · " + game.ply + " 步 · 轮到" + side
         + retryLabel;
       return game.replay ? link(caption + " ↗", game.replay, true) : make("span", caption);
@@ -268,7 +269,7 @@
       [run.duplicates, "重复棋谱"],
       [run.samples_saved ?? stats?.samples ?? "…", "示范总步数"],
       ...((run.campaign || config.drain_pending || abandonEnabled) ? [[active.length, "未完成棋局"],
-        [run.deferred ?? 0, "非法应手待补跑"]] : []),
+        [run.deferred ?? 0, "待重试棋局"]] : []),
       ...((abandonEnabled || run.abandoned) ? [[run.abandoned ?? 0, "放弃棋局"],
         [run.abandoned_samples ?? 0, "放弃棋局示范步数"]] : []),
       ...(!run.campaign ? [[stats?.repeated_positions ?? "…", "重复局面"],

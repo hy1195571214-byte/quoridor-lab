@@ -30,6 +30,7 @@ LEVEL_NAMES = ("低深度搜索 AI", "中深度搜索 AI", "高深度搜索 AI",
 GAMES_PER_UNIT = 500
 REGRESSION_OPPONENTS = ANCHORS
 LEVEL3_PRACTICE = "level3_practice"
+TRAINING_DEVICES = ("auto", "cpu", "cuda", "mps")
 LEVEL_POOLS = {
     2: {"level2": 4, "random": 1},
     3: {"level3": 4, "random": 1},
@@ -405,7 +406,18 @@ def recover_policy(folder, saved):
     return {**saved, "model": recovered["model"], "optimizer": recovered["optimizer"]}, change
 
 
-def train_stage(root, architecture):
+def stage_device(requested, saved):
+    previous = (saved["state"].get("event") or {}).get("device") or saved["config"]["device"]
+    device = requested or previous
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+    if ((device == "cuda" and not torch.cuda.is_available()) or
+        (device == "mps" and not torch.backends.mps.is_available())):
+        raise ValueError(f"Training device {device} is unavailable. Select a local device with --device.")
+    return device
+
+
+def train_stage(root, architecture, requested_device=None, *, require_zero_truncation=False):
     plan = read_json(root / "level.json")
     level = plan["level"]
     local = local_stage_paths(plan, root.parent)
@@ -420,7 +432,7 @@ def train_stage(root, architecture):
     saved = checkpoint(source_path)
     if saved["config"]["architecture"] != architecture or source["level"] != level - 1:
         raise ValueError("A level must inherit the same architecture from its preceding level")
-    seed, device, lanes, threads = (saved["config"][key] for key in ("seed", "device", "lanes", "threads"))
+    seed, lanes, threads = (saved["config"][key] for key in ("seed", "lanes", "threads"))
     torch.set_num_threads(threads)
     counts = plan["opponent_weights"]
     pool = tuple(name for name, count in counts.items() for _ in range(count))
@@ -429,6 +441,10 @@ def train_stage(root, architecture):
               "opponent_pool": {name: count / len(pool) for name, count in counts.items()}}
     config.pop("comparison", None)
     folder = root / f"{architecture}-seed{seed}"
+    if read_json(folder / "config.json").get("require_zero_truncation"):
+        require_zero_truncation = True
+    if require_zero_truncation:
+        config["require_zero_truncation"] = True
     folder.mkdir(exist_ok=True)
     latest = folder / "latest.pt"
     metrics = folder / "metrics.jsonl"
@@ -460,6 +476,7 @@ def train_stage(root, architecture):
             history = read_rows(metrics)
             if last and (not history or history[-1]["update"] < last["update"]):
                 record(metrics, last)
+        device = stage_device(requested_device, saved)
         saved, recovery = recover_policy(folder, {**saved, "state": state})
         model = ActorCritic(architecture).to(device)
         model.load_state_dict(saved["model"])
@@ -477,7 +494,7 @@ def train_stage(root, architecture):
         experience = Experience(arena["training_openings"], lanes, seed + level * 10_000, state["rollout"],
                                 curriculum, pool, resolve)
         units = state["game_units"]
-        progress.update(game_units=dict(units), required_passes=3, pbrs_scale=opts.get("pbrs_scale", 0.),
+        progress.update(device=device, game_units=dict(units), required_passes=3, pbrs_scale=opts.get("pbrs_scale", 0.),
                         qualified=state["qualified"],
                         gate_adjustment_reason=(state.get("event") or {}).get("gate_adjustment_reason"))
         atomic_json(folder / "config.json", config)
@@ -508,7 +525,8 @@ def train_stage(root, architecture):
             state["steps"] += opts["rollout_actions"]
             units["completed"] += sum(outcomes.values())
             event = {"phase": "ppo", "update": number, "steps": state["steps"], "opponent": config["start_level"],
-                     "device": device, "rollout_results": outcomes, "by_opponent": by_opponent, "game_starts": starts,
+                     "device": device, "torch_version": str(torch.__version__),
+                     "rollout_results": outcomes, "by_opponent": by_opponent, "game_starts": starts,
                      "learner_illegal_actions": 0, "active_games_bootstrapped": partial, "hyperparameters": dict(opts),
                      "seconds": round(ended - began, 4), "rollout_seconds": round(sampled - began, 4),
                      "optimizer_seconds": round(ended - sampled, 4),
@@ -532,11 +550,16 @@ def train_stage(root, architecture):
                     folder, plan["gates"], original_only=plan.get("original_gates_only", False)
                 )
                 names = tuple(dict.fromkeys((*REGRESSION_OPPONENTS, *gate["wins"])))
+                if require_zero_truncation:
+                    names = tuple(dict.fromkeys((*names, *counts)))
                 eval_start = time.perf_counter()
                 scores, games = evaluate(model, evaluation, device, opts.get("action_family_balance", 0.), names, resolve)
                 standard_passed = passed(scores, original["wins"], original["truncation_limit"])
                 active_passed = passed(scores, gate["wins"], gate["truncation_limit"],
                                        truncation_limits=gate.get("truncation_limits"))
+                if require_zero_truncation:
+                    event["evaluation_truncations"] = sum(row["truncated"] for row in scores.values())
+                    active_passed = active_passed and event["evaluation_truncations"] == 0
                 if state.get("last_gate") != gate:
                     state["streak"] = 0
                 state["last_gate"] = gate
@@ -582,9 +605,13 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--architecture", choices=("mlp", "cnn32"), required=True)
+    parser.add_argument("--require-zero-truncation", action="store_true",
+                        help="Require zero truncated games against every stage and regression opponent")
+    parser.add_argument("--device", choices=TRAINING_DEVICES,
+                        help="Execution device; defaults to the checkpoint's last training device")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, signal.default_int_handler)
-    train_stage(args.root, args.architecture)
+    train_stage(args.root, args.architecture, args.device, require_zero_truncation=args.require_zero_truncation)
 
 
 if __name__ == "__main__":

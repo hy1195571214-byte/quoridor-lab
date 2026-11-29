@@ -8,6 +8,17 @@ export function chooseTrainingRun(runs, currentId, manualSelection = false) {
   return active?.id ?? current?.id ?? runs[0]?.id ?? "";
 }
 
+export function courseStageRuns(stage, runs) {
+  return Object.entries(stage.runs).map(([architecture, id]) => {
+    const scheduled = runs.find(run => run.id === id);
+    if (scheduled) return { architecture, id, run: scheduled, independent: false };
+    const candidates = runs.filter(run => run.kind === "phase1" && !run.comparison_arm &&
+      run.phase1_level === stage.level && run.architecture === architecture && run.checkpoint_saved);
+    const run = candidates.find(item => item.status === "training") ?? candidates[0];
+    return { architecture, id: run?.id ?? id, run, independent: Boolean(run) };
+  });
+}
+
 export function trainingBatchProgress(run) {
   const batches = Math.max(0, Number(run?.batches) || 0);
   const batch = Math.min(batches, Math.max(0, Number(run?.batch) || 0));

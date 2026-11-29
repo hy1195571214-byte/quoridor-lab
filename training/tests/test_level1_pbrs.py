@@ -9,6 +9,22 @@ except ImportError:
 
 @unittest.skipUnless(torch is not None, "Install learning dependencies for Level 1 PPO tests")
 class Level1PBRSTests(unittest.TestCase):
+    def test_curriculum_device_override_and_following_resume_preserve_frozen_config(self):
+        from quoridor_lab.phase1_curriculum import stage_device
+
+        saved = {"config": {"device": "mps", "arena_sha256": "frozen"},
+                 "state": {"event": {"device": "mps"}}}
+        with patch.object(torch.cuda, "is_available", return_value=True), \
+             patch.object(torch.backends.mps, "is_available", return_value=False):
+            with self.assertRaisesRegex(ValueError, "--device"):
+                stage_device(None, saved)
+            self.assertEqual(stage_device("cuda", saved), "cuda")
+            self.assertEqual(stage_device("auto", saved), "cuda")
+            self.assertEqual(stage_device("cpu", saved), "cpu")
+            saved["state"]["event"]["device"] = "cuda"
+            self.assertEqual(stage_device(None, saved), "cuda")
+            self.assertEqual(saved["config"], {"device": "mps", "arena_sha256": "frozen"})
+
     def test_adjusted_history_truncation_keeps_the_search_limit(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory

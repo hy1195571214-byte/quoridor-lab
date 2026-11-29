@@ -12,6 +12,7 @@ test("Vercel deploys the built frontend and resolves direct application links", 
     { source: "/computer", destination: "/index.html" },
     { source: "/computer/intro", destination: "/index.html" },
     { source: "/analysis", destination: "/index.html" },
+    { source: "/arena", destination: "/index.html" },
     { source: "/rules", destination: "/index.html" },
     { source: "/settings", destination: "/index.html" },
   ]);

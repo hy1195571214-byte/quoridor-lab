@@ -1,7 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRecord, decodeShare, replaySelection } from '../src/game/record.js';
-import { chooseTrainingRun, trainingBatchProgress, trainingReplayUrl, validatePrediction } from '../src/game/training.js';
+import { arenaEntries, arenaIsRunning, arenaStandings, fixedOpponentRows, selfplayStandings } from '../src/game/arena.js';
+import { chooseTrainingRun, courseStageRuns, trainingBatchProgress, trainingReplayUrl, validatePrediction } from '../src/game/training.js';
+import { translate } from '../src/translations.js';
+
+test('fixed opponents use the benchmark reference and show scores before and after settlement', () => {
+  const t = key => key;
+  const course = { wall_full_arena: { status: 'completed', selfplay_round: 35,
+    ratings: [['mlp-level1', 1450], ['bfs', 1500], ['level3', 2000]] } };
+  assert.deepEqual(fixedOpponentRows(course, t).map(row => row.elo), [2000, 1450]);
+  const score = { wins: 10, losses: 22, truncated: 0 };
+  course.az_benchmark = { reference_ratings: { level3: 2050 }, history: [
+    { round: 50, models: { mlp: { opponents: { level3: score } }, cnn32: { opponents: { level3: score } } } },
+  ] };
+  assert.deepEqual(fixedOpponentRows(course, t), [
+    { id: 'level3', name: '三层搜索', elo: 2050, mlp: score, cnn32: score },
+  ]);
+  delete course.az_benchmark.reference_ratings;
+  course.wall_full_arena.selfplay_round = 100;
+  assert.equal(fixedOpponentRows(course, t)[0].elo, undefined);
+});
 
 test('the active run is preferred without overriding an explicit history selection', () => {
   const runs = [{ id: 'old', status: 'completed' }, { id: 'current', status: 'training' }];
@@ -9,6 +28,21 @@ test('the active run is preferred without overriding an explicit history selecti
   assert.equal(chooseTrainingRun(runs, 'old'), 'current');
   assert.equal(chooseTrainingRun(runs, 'old', true), 'old');
   assert.equal(chooseTrainingRun([], 'old'), '');
+});
+
+test('a pending course level links to its active independent run', () => {
+  const stage = { level: 3, runs: { mlp: 'scheduled-mlp', cnn32: 'scheduled-cnn32' } };
+  const mlp = { id: 'independent-mlp', kind: 'phase1', phase1_level: 3, architecture: 'mlp',
+    status: 'training', checkpoint_saved: true };
+  const older = { ...mlp, id: 'paused-mlp', status: 'stopped' };
+  const wrongLevel = { ...mlp, id: 'level2-cnn32', architecture: 'cnn32', phase1_level: 2 };
+  let selections = courseStageRuns(stage, [wrongLevel, older, mlp]);
+  assert.deepEqual(selections.map(({ id, independent }) => [id, independent]),
+    [['independent-mlp', true], ['scheduled-cnn32', false]]);
+  const scheduled = { ...mlp, id: 'scheduled-mlp', status: 'completed' };
+  selections = courseStageRuns(stage, [older, mlp, scheduled]);
+  assert.equal(selections[0].run, scheduled);
+  assert.equal(selections[0].independent, false);
 });
 
 test('batch progress shows fractional first-epoch work and caps the final partial batch', () => {
@@ -50,4 +84,59 @@ test('stale checkpoint, mismatched position and illegal predictions are rejected
   assert.throws(() => validatePrediction({ ...result, moves: [] }, input));
   assert.throws(() => validatePrediction({ ...result, predicted_moves: ['e7'] }, input));
   assert.throws(() => validatePrediction({ ...result, top_actions: [{ notation: 'e8', probability: NaN }] }, input));
+});
+
+test('self-play Elo follows completed round numbers and keeps explicit history pinned', () => {
+  const t = (key, values) => translate('zh-CN', key, values);
+  const mlp = { architecture: 'mlp', mode: 'guarded', elo: 1685.65, delta_elo: 4.19,
+    opportunities: 435, misses: 0, truncated: 0, promoted: false };
+  const cnn = { ...mlp, architecture: 'cnn32', elo: 1763.88, delta_elo: -34.44, opportunities: 639 };
+  const latest = { round: 35, games: 3200, entries: [mlp, cnn] };
+  const historical = { round: 1, games: 4400, entries: [mlp, { ...mlp, mode: 'direct' }] };
+  const course = { wall_full_arena: { ratings: [['bfs', 1500]] }, selfplay_rounds: [latest, historical] };
+  assert.deepEqual(selfplayStandings(course, null, t).entries.map(row => [row.name, row.delta_elo]),
+    [['MLP 第 35 轮', 4.19], ['CNN 第 35 轮', -34.44]]);
+  const next = { ...course, selfplay_rounds: [{ ...latest, round: 36 }, latest, historical] };
+  assert.equal(selfplayStandings(next, null, t).round.round, 36);
+  assert.equal(selfplayStandings(next, 35, t).round.round, 35);
+  assert.deepEqual(selfplayStandings(next, 1, t).entries.map(row => [row.id, row.modeName]),
+    [['1-mlp-guarded', '新版下墙 MCTS'], ['1-mlp-direct', '直接选招']]);
+  assert.deepEqual(arenaEntries(arenaStandings(next), t).map(row => row.id), ['bfs']);
+});
+
+test('Arena keeps polling during self-play even after the full Arena has finished', () => {
+  const completed = { wall_full_arena: { status: 'completed' } };
+  assert.equal(arenaIsRunning({ ...completed, phase3_loop: { status: 'running' } }), true);
+  assert.equal(arenaIsRunning({ ...completed, phase3: { status: 'evaluating' } }), true);
+  assert.equal(arenaIsRunning({ ...completed, phase3_loop: { status: 'paused' } }), false);
+});
+
+test('full Arena displays official round entrants and keeps published match totals while rerunning', () => {
+  const t = (key, values) => translate('zh-CN', key, values);
+  const priorRating = [['cnn32-wall-global-route', 2200], ['bfs', 1500]];
+  const priorModel = { name: 'cnn32-wall-global-route', arch: 'cnn32', mode: 'global-route' };
+  const pending = arenaStandings({ wall_full_arena: {
+    status: 'running', ratings: priorRating, models: [priorModel], games: 60000,
+    selfplay_round: 35, published_pairs: 300, completed_pairs: 20, pairs: 351,
+  } });
+  assert.equal(pending.pairs, 300);
+  assert.equal(pending.progress.pairs, 351);
+  assert.equal(pending.progress.selfplay_round, 35);
+  assert.deepEqual(arenaEntries(pending, t).map(row => row.id), priorRating.map(([id]) => id));
+
+  const cnn = { name: 'cnn32-selfplay-round-35', arch: 'cnn32', mode: 'guarded', selfplay_round: 35 };
+  const mlp = { name: 'mlp-selfplay-round-35', arch: 'mlp', mode: 'guarded', selfplay_round: 35 };
+  const complete = arenaStandings({ wall_full_arena: {
+    status: 'completed', selfplay_round: 35, games: 70200, pairs: 351,
+    ratings: [[priorModel.name, 2200], [cnn.name, 1800], [mlp.name, 1725], ['bfs', 1500]],
+    models: [priorModel, cnn, mlp],
+  } });
+  assert.equal(complete.progress, null);
+  assert.equal(complete.pairs, 351);
+  assert.deepEqual(arenaEntries(complete, t).map(({ rank, name, mode, group }) => [rank, name, mode, group]), [
+    [1, 'CNN · 挡墙专项', '全局 MCTS · 墙位复核', 'cnn32'],
+    [2, 'CNN 第 35 轮', '新版下墙 MCTS', 'cnn32'],
+    [3, 'MLP 第 35 轮', '新版下墙 MCTS', 'mlp'],
+    [4, 'BFS 最短路', '', 'baseline'],
+  ]);
 });

@@ -66,6 +66,28 @@ def metric_summary(path):
         return 0, {}, False
 
 
+@lru_cache(maxsize=512)
+def selfplay_round_summary(path, revision):
+    report = read_json(path)
+    number = report.get("round")
+    results = report.get("results")
+    if (report.get("status") != "evaluated" or not isinstance(number, int)
+            or path.parent.name != f"round-{number:02d}" or not isinstance(results, dict)):
+        return None
+    entries = []
+    for architecture in ("mlp", "cnn32"):
+        modes = results.get(architecture)
+        if not isinstance(modes, dict):
+            continue
+        for mode, row in modes.items():
+            if not isinstance(row, dict) or not isinstance(row.get("elo"), (int, float)):
+                continue
+            entries.append({"architecture": architecture, "mode": mode, **{
+                key: row.get(key) for key in ("elo", "delta_elo", "opportunities", "misses", "truncated", "promoted")
+            }})
+    return {"round": number, "games": report.get("games"), "entries": entries} if entries else None
+
+
 def writer_active(path):
     """Return None when the presence of a writer cannot be verified."""
     try:
@@ -127,10 +149,31 @@ class Phase1Monitor:
                                   "validation": sum(row.get("split") == "validation" for row in rows)})
         return summaries
 
-    def course(self):
+    def course(self, *, include_selfplay=False):
         for path in sorted(self.root.glob("*/course.json"), reverse=True):
             data = read_json(path)
             if data.get("protocol") == "phase1-course-v1":
+                if include_selfplay:
+                    benchmark = data.get("az_benchmark", {})
+                    latest = next(iter(benchmark.get("history", [])), {})
+                    number = latest.get("round", benchmark.get("round"))
+                    if isinstance(number, int) and data.get("phase3_loop", {}).get("run_dir") == "phase3-az-restart":
+                        plan_path = path.parent / "phase3-az-restart" / f"round-{number:02d}" / "level-elo/plan.json"
+                        ratings = read_json(plan_path).get("ratings")
+                        if ratings:
+                            benchmark["reference_ratings"] = ratings
+                    rounds = []
+                    for report in path.parent.glob("phase3-selfplay/round-*/results.json"):
+                        try:
+                            stat = report.stat()
+                        except OSError:
+                            continue
+                        summary = selfplay_round_summary(
+                            report, (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
+                        )
+                        if summary is not None:
+                            rounds.append(summary)
+                    data["selfplay_rounds"] = sorted(rounds, key=lambda row: row["round"], reverse=True)
                 return {**data, "arena_progress": read_json(path.with_name("arena-progress.json"))}
         return None
 
@@ -165,6 +208,7 @@ class Phase1Monitor:
         status = progress.get("status", "completed" if final_update else "partial")
         if status == "training" and writer_active(folder / LOCK) is False:
             status = "stopped"
+        active_device = progress.get("device") if status == "training" else None
         files = (progress_path, metric_path, folder / "config.json")
         updated_at = datetime.fromtimestamp(max(path.stat().st_mtime for path in files if path.is_file()), timezone.utc)
         batch = folder.parent.name if folder.parent != self.root else folder.name
@@ -175,7 +219,8 @@ class Phase1Monitor:
         result = {
             "id": run_id, "kind": "phase1", "batch": batch, "status": status,
             "display_name": f"Phase 1{' / Level ' + str(level) if level1 else ''} · {name}-PPO · seed {config.get('seed', 0)} · {batch}",
-            "architecture": architecture, "device": config.get("device"), "seed": config.get("seed"),
+            "architecture": architecture, "device": active_device or latest.get("device") or config.get("device"),
+            "seed": config.get("seed"),
             "updated_at": updated_at.isoformat(), "error": progress.get("error"),
             "imitation_done": imitation_done, "imitation_total": progress.get("imitation_total", config.get("bc_epochs")),
             "ppo_done": latest.get("update", 0), "ppo_total": progress.get("ppo_total", latest.get("update") if final_update else None),

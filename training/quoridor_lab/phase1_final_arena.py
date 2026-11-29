@@ -122,22 +122,23 @@ def write_review(root, stages, ratings, matches, plan):
              "五个关卡按低深度、中深度、高深度、混合搜索与历史模型的顺序完成。"
              "每种架构独立保存最佳和通过检查点。表中标为调整的关卡仍保留原门槛未通过的记录。", "",
              "## 最终 Arena", "",
-             "每个配对 200 局，100 个保留开局各交换一次先后手。Arena 采用所有阶段最佳模型"
-             "和固定搜索对手循环赛。胜率基于全部局数。Elo 用自然胜负拟合，截断和非法单列，BFS 固定为 1500。"
+             "每个配对 200 局，100 个保留开局各交换一次先后手。参赛检查点见下表。"
+             "胜率基于全部局数。Elo 用自然胜负拟合，截断和非法单列，BFS 固定为 1500。"
              "全部棋谱、逐对成绩和开局位于同一训练课程目录。", "",
              f"共 {len(matches)} 个配对、{sum(s['games'] for s in matches.values()):,} 局。"
              f"Arena 配置 SHA-256 为 `{plan['arena_sha256']}`。", "",
              "| 排名 | 模型或基准 | 最终 Elo |", "|---:|---|---:|"]
     lines.extend(f"| {position} | {name} | {elo:.1f} |" for position, (name, elo) in enumerate(ratings, 1))
-    lines.extend(["", "## 各关卡最佳模型", "",
-                  "| 关卡 | 模型 | 最佳 PPO 更新 | 晋级 PPO 更新 | 晋级记录 | 最终 Elo |",
-                  "|---|---|---:|---:|---|---:|"])
+    lines.extend(["", "## 各关卡参赛模型", "",
+                  "| 关卡 | 模型 | 最佳 PPO 更新 | 晋级 PPO 更新 | 参赛 PPO 更新 | 晋级记录 | 最终 Elo |",
+                  "|---|---|---:|---:|---:|---|---:|"])
     for stage in stages:
         level = stage["level"]
         for architecture, item in stage["promotion"].items():
             qualified, best = item["qualified"], item["best"]
             label = "调整后通过" if item["adjustment"] else "原门槛通过"
             lines.append(f"| Level {level} | {architecture.upper()} | {best['update']} | {qualified['update']} "
+                         f"| {plan['models'][f'{architecture}-level{level}']['update']} "
                          f"| {label} | {index[f'{architecture}-level{level}']:.1f} |")
     for stage in stages:
         level = stage["level"]
@@ -207,9 +208,10 @@ def write_review(root, stages, ratings, matches, plan):
                                  f"{latest['approx_kl']:.4f}，策略熵为 {latest['entropy']:.4f}。")
                 for row in records:
                     if change := row.get("tuning"):
+                        before = f"从 {change['before']} 调为" if "before" in change else "设为"
                         lines.append(f"第 {change['from_update']} 次更新起，"
-                                     f"`{change['parameter']}` 从 {change['before']} 调为 {change['after']}。"
-                                     f"{change['reason']}")
+                                     f"`{change['parameter']}` {before} {change['after']}。"
+                                     f"{change.get('reason', '')}")
     lines.extend(["", "## 策略与局限", "",
                   "- Level 1 针对 Random 布墙和模型折返增加了 Random 对局。对照与专项从相同权重分支，"
                   "两组使用同样的 PBRS 0.02。专项后续沿用同一配比。",
@@ -542,14 +544,17 @@ def precompute_anchors(root, workers):
 
 def run_final_arena(root, stages, workers):
     frozen, arena_sha256 = load_frozen_arena(root)
-    models = {f"{architecture}-level{stage['level']}": item["best"]
+    folder = root / "final-arena"
+    plan_path = folder / "plan.json"
+    qualified_levels = read_json(plan_path).get("qualified_levels", [])
+    models = {f"{architecture}-level{stage['level']}": item["qualified" if stage["level"] in qualified_levels else "best"]
               for stage in stages for architecture, item in stage["promotion"].items()}
     pairs = list(combinations((*ANCHORS, *models), 2))
     plan = {"protocol": "phase1-final-arena-v1", "arena_sha256": arena_sha256,
             "games_per_pair": 200, "anchors": ANCHORS, "models": models, "pairs": pairs}
-    folder = root / "final-arena"
+    if qualified_levels:
+        plan["qualified_levels"] = qualified_levels
     folder.mkdir(exist_ok=True)
-    plan_path = folder / "plan.json"
     if plan_path.exists() and read_json(plan_path) != json.loads(json.dumps(plan)):
         raise ValueError("Final Arena resume requires the original model and opening roster")
     atomic_json(plan_path, plan)
