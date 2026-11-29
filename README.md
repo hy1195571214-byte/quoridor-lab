@@ -12,6 +12,8 @@
 
 统一 Arena 以 Elo 为主要棋力指标。当前仓库已有本地搜索对手、棋谱监督训练及 REINFORCE 示例。新阶段的配置、实现状态和评估协议见 [三阶段训练流程](docs/TRAINING_GUIDE.md)。
 
+最新完整 Arena 包含 23 个策略和 50,600 局。每个配对共用 100 个冻结开局并交换先后手，以 BFS 为 1500 分。网页的 `/arena` 可查看完整排名。 [循环赛排名和数据](docs/ARENA_ELO.md)
+
 历史棋谱看板继续支持手动启动和恢复。用于复现的 210,859 盘冻结语料可从 [GitHub 数据发布](https://github.com/hy1195571214-byte/quoridor-lab/releases/tag/training-data-2026-11-23) 安装，见 [数据说明](docs/COMBINED_TRAINING_DATA.md)。
 
 ## 网页启动

@@ -9,17 +9,20 @@ const modes = {
 const benchmarks = {
   bfs: "BFS 最短路",
   random: "随机基线",
-  level1: "一层搜索",
-  level2: "二层搜索",
-  level3: "三层搜索",
+  level1: "搜索型 AI · 简单",
+  level2: "搜索型 AI · 中等",
+  level3: "搜索型 AI · 困难",
 };
 
 export function arenaStandings(course) {
+  const selected = course?.selected_full_arena;
   const full = course?.wall_full_arena;
   const earlier = course?.phase2?.full64;
-  const progress = full?.status === "running" ? full : null;
+  const historicalProgress = full?.status === "running" ? full : null;
+  const progress = selected?.status === "running" ? selected : historicalProgress;
+  if (selected?.status === "completed" && selected.ratings?.length) return { ...selected, progress };
   if (full?.ratings?.length) {
-    return { ...full, pairs: progress?.published_pairs ?? full.pairs, round: "最新完整 Arena", progress };
+    return { ...full, pairs: historicalProgress?.published_pairs ?? full.pairs, round: "最新完整 Arena", progress };
   }
   if (earlier?.ratings?.length) return { ...earlier, round: "第二阶段 Arena", progress };
   if (course?.final?.ratings?.length) return { ...course.final, round: "第一阶段 Arena", progress };
@@ -27,7 +30,8 @@ export function arenaStandings(course) {
 }
 
 export function arenaIsRunning(course) {
-  return course?.wall_full_arena?.status === "running"
+  return course?.selected_full_arena?.status === "running"
+    || course?.wall_full_arena?.status === "running"
     || ["running", "retrying"].includes(course?.phase3_loop?.status)
     || ["selfplay", "training", "evaluating"].includes(course?.phase3?.status);
 }
@@ -75,7 +79,17 @@ export function arenaEntries(standings, t) {
     const architectureName = group === "mlp" ? "MLP" : "CNN";
     let name = t(benchmarks[id] ?? id);
     let mode = "";
-    if (specialist) {
+    if (specialist?.label) {
+      name = Number.isSafeInteger(specialist.selfplay_round)
+        ? t("第 {round} 轮 {model}", { round: specialist.selfplay_round, model: architectureName })
+        : t(specialist.label);
+      if (specialist.search_depth === 1) mode = t("一层搜索 · 单步启发式");
+      else if (specialist.search_depth > 1) mode = t("{depth} 层搜索 · Minimax", { depth: specialist.search_depth });
+      else if (specialist.simulations) {
+        const strategy = t(specialist.mode === "global-256" ? modes.global : modes[specialist.mode]);
+        mode = t("{strategy} · 每手 {simulations} 次模拟", { strategy, simulations: specialist.simulations });
+      } else if (specialist.mode === "direct") mode = t(modes.direct);
+    } else if (specialist) {
       name = Number.isSafeInteger(specialist.selfplay_round)
         ? roundModelName(group, specialist.selfplay_round, t)
         : `${architectureName} · ${t("挡墙专项")}`;

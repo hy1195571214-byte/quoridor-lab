@@ -40,7 +40,8 @@ export default function TrainingRoadmap({ runs, demonstrations, course, onSelect
   const latestSelfPlayEvaluation = phase3?.results ? phase3
     : phase3Loop?.latest_evaluation ?? phase3Loop?.last_completed;
   const phase3Trained = ["trained", "evaluating", "evaluated"].includes(phase3?.resume_status ?? phase3?.status);
-  const fullArena = course?.wall_full_arena;
+  const selectedArena = course?.selected_full_arena;
+  const fullArena = ["running", "completed"].includes(selectedArena?.status) ? selectedArena : course?.wall_full_arena;
   const level1 = runs.filter(run => run.level1 && (run.phase1_level ?? 1) === 1 && !run.comparison_arm);
   const comparison = runs.filter(run => run.comparison_arm);
   const demo = demonstrations.find(item => item.batch === pilot?.[0]?.batch) ?? demonstrations[0];

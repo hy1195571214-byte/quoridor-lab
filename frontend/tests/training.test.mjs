@@ -15,7 +15,7 @@ test('fixed opponents use the benchmark reference and show scores before and aft
     { round: 50, models: { mlp: { opponents: { level3: score } }, cnn32: { opponents: { level3: score } } } },
   ] };
   assert.deepEqual(fixedOpponentRows(course, t), [
-    { id: 'level3', name: '三层搜索', elo: 2050, mlp: score, cnn32: score },
+    { id: 'level3', name: '搜索型 AI · 困难', elo: 2050, mlp: score, cnn32: score },
   ]);
   delete course.az_benchmark.reference_ratings;
   course.wall_full_arena.selfplay_round = 100;
@@ -138,5 +138,30 @@ test('full Arena displays official round entrants and keeps published match tota
     [2, 'CNN 第 35 轮', '新版下墙 MCTS', 'cnn32'],
     [3, 'MLP 第 35 轮', '新版下墙 MCTS', 'mlp'],
     [4, 'BFS 最短路', '', 'baseline'],
+  ]);
+});
+
+test('the 23-strategy Arena takes priority only after the round robin is complete', () => {
+  const t = (key, values) => translate('zh-CN', key, values);
+  const old = { wall_full_arena: { status: 'completed', ratings: [['bfs', 1500]] } };
+  const pending = { ...old, selected_full_arena: { status: 'running', completed_pairs: 40, pairs: 253 } };
+  assert.equal(arenaIsRunning(pending), true);
+  assert.deepEqual(arenaStandings(pending).ratings, old.wall_full_arena.ratings);
+  assert.equal(arenaStandings(pending).progress.completed_pairs, 40);
+  const models = [
+    { name: 'cnn32-mcts-256', arch: 'cnn32', label: 'MCTS CNN Level 5', mode: 'global-256', simulations: 256 },
+    { name: 'level3', arch: 'baseline', label: '搜索型 AI · 困难', mode: 'search', search_depth: 3 },
+    { name: 'mlp-selfplay-round-1650', arch: 'mlp', label: '第 1650 轮 MLP', mode: 'az-repetition',
+      selfplay_round: 1650, simulations: 64 },
+  ];
+  const archive = { ...old, selected_full_arena: { status: 'completed', round: '23 策略循环赛',
+    games: 50600, games_per_pair: 200, pairs: 253, models, ratings: models.map(({ name }, index) => [name, 2300 - index]) } };
+  const standings = arenaStandings(archive);
+  assert.equal(standings.games, 50600);
+  assert.equal(standings.progress, null);
+  assert.deepEqual(arenaEntries(standings, t).map(({ name, mode, group }) => [name, mode, group]), [
+    ['MCTS CNN Level 5', '全局 MCTS · 每手 256 次模拟', 'cnn32'],
+    ['搜索型 AI · 困难', '3 层搜索 · Minimax', 'baseline'],
+    ['第 1650 轮 MLP', 'AlphaZero · 防重复搜索 · 每手 64 次模拟', 'mlp'],
   ]);
 });

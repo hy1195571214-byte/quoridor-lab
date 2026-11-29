@@ -61,8 +61,8 @@ def model_action(arch, checkpoint, digest, mode, position):
     pawns, walls, stock, turn, plies = position
     state = State(pawns, walls, stock, turn, None, ("",) * plies)
     net = evaluator_for(arch, checkpoint, digest)
-    if mode == "global":
-        return choose(state, net, simulations=SIMULATIONS)[0]
+    if mode in ("global", "global-256"):
+        return choose(state, net, simulations=256 if mode == "global-256" else SIMULATIONS)[0]
     if mode in ("global-route", "global-route-pawn", "global-route-pawn-reserve", "global-route-tactic"):
         action = choose_route_checked_global_mcts(state, net, simulations=SIMULATIONS)[0]
         if mode == "global-route-tactic":

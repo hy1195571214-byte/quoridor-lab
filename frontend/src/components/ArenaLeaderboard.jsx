@@ -5,12 +5,30 @@ import { LanguageSelector, useLanguage } from "../i18n.jsx";
 import "./ArenaLeaderboard.css";
 
 const api = location.protocol === "file:" ? "http://127.0.0.1:8765" : "/api";
+const publishedArena = "/arena-results.json";
 const filters = [
   ["all", "全部选手"],
   ["cnn32", "CNN"],
   ["mlp", "MLP"],
   ["baseline", "基准对手"],
 ];
+
+async function readArena(options) {
+  let course;
+  try {
+    let response = await fetch(`${api}/training/arena`, options);
+    if (response.status === 404) response = await fetch(`${api}/training/runs`, options);
+    if (!response.ok) throw new Error(String(response.status));
+    ({ phase1_course: course } = await response.json());
+  } catch (error) {
+    if (options.signal.aborted || location.protocol === "file:") throw error;
+  }
+  if (course || location.protocol === "file:") return course;
+  const response = await fetch(publishedArena, options);
+  if (!response.ok) throw new Error(String(response.status));
+  const { standings } = await response.json();
+  return { selected_full_arena: standings };
+}
 
 export default function ArenaLeaderboard({ navigate }) {
   const { t, locale } = useLanguage();
@@ -31,11 +49,7 @@ export default function ArenaLeaderboard({ navigate }) {
 
     async function read() {
       try {
-        const options = { signal: controller.signal };
-        let response = await fetch(`${api}/training/arena`, options);
-        if (response.status === 404) response = await fetch(`${api}/training/runs`, options);
-        if (!response.ok) throw new Error(String(response.status));
-        const { phase1_course: next } = await response.json();
+        const next = await readArena({ signal: controller.signal, cache: "no-cache" });
         if (controller.signal.aborted) return;
         setCourse(next);
         setStatus("ready");
@@ -97,6 +111,9 @@ export default function ArenaLeaderboard({ navigate }) {
               <div><dt>{t("参赛选手")}</dt><dd>{number.format(entries.length)}</dd></div>
               {standings.games > 0 && <div><dt>{t("累计对局")}</dt><dd>{number.format(standings.games)}</dd></div>}
               {standings.pairs > 0 && <div><dt>{t("配对")}</dt><dd>{number.format(standings.pairs)}</dd></div>}
+              {standings.games_per_pair > 0 && <div>
+                <dt>{t("每组对局")}</dt><dd>{number.format(standings.games_per_pair)}</dd>
+              </div>}
             </dl>}
           </div>
           {leader && <div className="arena-leader">
@@ -108,16 +125,59 @@ export default function ArenaLeaderboard({ navigate }) {
         </section>
 
         {progress && <p className="arena-message" role="status">
-          {t(Number.isSafeInteger(progress.selfplay_round)
-            ? "第 {round} 轮完整 Arena 进行中 · {done}/{total} 个配对"
-            : "新一轮 Arena 进行中 · {done}/{total} 个配对",
-          { round: progress.selfplay_round, done: progress.completed_pairs, total: progress.pairs })}
+          {progress.completed_pairs === progress.pairs
+            ? t("已完成 {total} 个配对，正在校验棋谱。", { total: progress.pairs })
+            : t(Number.isSafeInteger(progress.selfplay_round)
+              ? "第 {round} 轮完整 Arena 进行中 · {done}/{total} 个配对"
+              : "新一轮 Arena 进行中 · {done}/{total} 个配对",
+            { round: progress.selfplay_round, done: progress.completed_pairs, total: progress.pairs })}
         </p>}
         {status === "error" && <p className="arena-message is-error" role="alert">
           {t("训练服务连接失败，请检查本地 API 服务。")}
         </p>}
+        {course?.selected_full_arena?.status === "failed" && <p className="arena-message is-error" role="alert">
+          {t("本轮循环赛未完成。")}
+        </p>}
         {!leader && status === "loading" && <p className="arena-message" role="status">{t("正在读取 Arena 排行…")}</p>}
         {!leader && status === "ready" && !progress && <p className="arena-message">{t("暂无已完成的 Arena 排行。")}</p>}
+
+        {leader && <section className="arena-rankings" aria-labelledby="arena-rankings-title">
+          <header className="arena-table-header">
+            <h2 id="arena-rankings-title">{t("完整排名")}</h2>
+            <div className="arena-filters" role="group" aria-label={t("筛选参赛选手")}>
+              {filters.map(([key, label]) => <button key={key} type="button" aria-pressed={filter === key}
+                onClick={() => setFilter(key)}>{t(label)}</button>)}
+            </div>
+          </header>
+          {visible.length ? <div className="arena-table-scroll">
+            <table>
+              <thead><tr>
+                <th scope="col">{t("排名")}</th>
+                <th scope="col">{t("选手")}</th>
+                <th scope="col">Elo</th>
+                <th scope="col">{t("胜率")}</th>
+                <th scope="col">{t("漏挡")}</th>
+                <th scope="col">{t("截断")}</th>
+              </tr></thead>
+              <tbody>{visible.map(row => <tr key={row.id} className={row.rank === 1 ? "is-leader" : undefined}>
+                <td><span className="arena-rank-number">{row.rank}</span></td>
+                <th scope="row">
+                  <span className="arena-entrant">{row.name}</span>
+                  {row.mode && <span className="arena-entrant-mode">{row.mode}</span>}
+                </th>
+                <td className="arena-elo">{elo.format(row.elo)}</td>
+                <td>{row.specialist?.games > 0 ? percent.format(row.specialist.wins / row.specialist.games) : "—"}</td>
+                <td className={row.specialist?.opportunities > 0 && row.specialist.misses === 0 ? "arena-zero" : undefined}>
+                  {row.specialist?.opportunities > 0 ? `${number.format(row.specialist.misses)}/${number.format(row.specialist.opportunities)}` : "—"}
+                </td>
+                <td className={row.specialist?.truncated === 0 ? "arena-zero" : undefined}>
+                  {Number.isFinite(row.specialist?.truncated) ? number.format(row.specialist.truncated) : "—"}
+                </td>
+              </tr>)}</tbody>
+            </table>
+          </div> : <p className="arena-message">{t("该筛选下暂无选手。")}</p>}
+          {visible.some(row => !row.specialist) && <p className="arena-table-note">{t("— 表示该项暂无记录。")}</p>}
+        </section>}
 
         {interval && <section className="arena-rankings arena-selfplay" aria-labelledby="arena-benchmark-title">
           <header className="arena-table-header"><div>
@@ -201,43 +261,6 @@ export default function ArenaLeaderboard({ navigate }) {
           </div>
         </section>}
 
-        {leader && <section className="arena-rankings" aria-labelledby="arena-rankings-title">
-          <header className="arena-table-header">
-            <h2 id="arena-rankings-title">{t("完整排名")}</h2>
-            <div className="arena-filters" role="group" aria-label={t("筛选参赛选手")}>
-              {filters.map(([key, label]) => <button key={key} type="button" aria-pressed={filter === key}
-                onClick={() => setFilter(key)}>{t(label)}</button>)}
-            </div>
-          </header>
-          {visible.length ? <div className="arena-table-scroll">
-            <table>
-              <thead><tr>
-                <th scope="col">{t("排名")}</th>
-                <th scope="col">{t("选手")}</th>
-                <th scope="col">Elo</th>
-                <th scope="col">{t("胜率")}</th>
-                <th scope="col">{t("漏挡")}</th>
-                <th scope="col">{t("截断")}</th>
-              </tr></thead>
-              <tbody>{visible.map(row => <tr key={row.id} className={row.rank === 1 ? "is-leader" : undefined}>
-                <td><span className="arena-rank-number">{row.rank}</span></td>
-                <th scope="row">
-                  <span className="arena-entrant">{row.name}</span>
-                  {row.mode && <span className="arena-entrant-mode">{row.mode}</span>}
-                </th>
-                <td className="arena-elo">{elo.format(row.elo)}</td>
-                <td>{row.specialist?.games > 0 ? percent.format(row.specialist.wins / row.specialist.games) : "—"}</td>
-                <td className={row.specialist?.opportunities > 0 && row.specialist.misses === 0 ? "arena-zero" : undefined}>
-                  {row.specialist?.opportunities > 0 ? `${number.format(row.specialist.misses)}/${number.format(row.specialist.opportunities)}` : "—"}
-                </td>
-                <td className={row.specialist?.truncated === 0 ? "arena-zero" : undefined}>
-                  {Number.isFinite(row.specialist?.truncated) ? number.format(row.specialist.truncated) : "—"}
-                </td>
-              </tr>)}</tbody>
-            </table>
-          </div> : <p className="arena-message">{t("该筛选下暂无选手。")}</p>}
-          {visible.some(row => !row.specialist) && <p className="arena-table-note">{t("— 表示该项暂无记录。")}</p>}
-        </section>}
       </div>
     </main>
   );
