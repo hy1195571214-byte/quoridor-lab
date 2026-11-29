@@ -1,10 +1,14 @@
 import gzip
 import json
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 import numpy as np
+
+if find_spec("torch") is None:
+    raise unittest.SkipTest("Install the learning extra for AlphaZero search tests")
 
 from quoridor_lab.az_search import MODE, board_key, decide, opening_history, root_candidates
 from quoridor_lab.fast_observation import fast_action_mask

@@ -1,4 +1,8 @@
 import unittest
+from importlib.util import find_spec
+
+if find_spec("torch") is None:
+    raise unittest.SkipTest("Install the learning extra for AlphaZero benchmark tests")
 
 from quoridor_lab.az_benchmark import ARCHS, INTERVAL, OPENINGS, OPPONENTS, summarize
 
