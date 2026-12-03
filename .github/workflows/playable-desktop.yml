@@ -1,0 +1,52 @@
+name: Playable desktop packages
+
+on:
+  push:
+    branches:
+      - release/quoridor-playable-desktop-2026-12-03
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Playable ZIP (${{ matrix.host }})
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: windows-2022
+            variant: Windows-x64
+          - host: macos-15
+            variant: macOS
+          - host: macos-15-intel
+            variant: macOS
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PIP_CACHE_DIR: ${{ runner.temp }}/quoridor-pip-cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build from the published game bundle
+        shell: bash
+        run: |
+          gh release download quoridor-playable-2026-12-03 --pattern 'Quoridor-Lab-Playable-2026-12-03.zip'
+          python scripts/playable_desktop/package.py Quoridor-Lab-Playable-2026-12-03.zip --output dist --platform "${{ matrix.variant }}"
+      - name: Extract and launch on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "Quoridor-Lab-Playable-2026-12-03-Windows-x64"
+          Expand-Archive "dist/$name.zip" -DestinationPath "Quoridor Lab 测试"
+          python scripts/playable_desktop/smoke.py "Quoridor Lab 测试/$name"
+      - name: Extract and launch on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          name="Quoridor-Lab-Playable-2026-12-03-macOS"
+          ditto -x -k "dist/$name.zip" "Quoridor Lab 测试"
+          python scripts/playable_desktop/smoke.py "Quoridor Lab 测试/$name"

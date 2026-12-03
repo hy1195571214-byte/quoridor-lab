@@ -1,7 +1,6 @@
 """Expose local search-guided training logs alongside the supervised runs."""
 from contextlib import contextmanager
 from datetime import datetime, timezone
-import fcntl
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -91,6 +90,11 @@ def selfplay_round_summary(path, revision):
 def writer_active(path):
     """Return None when the presence of a writer cannot be verified."""
     try:
+        import fcntl
+    except ImportError:
+        return None
+
+    try:
         with path.open("rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -102,6 +106,8 @@ def writer_active(path):
 
 @contextmanager
 def phase1_progress(folder, epochs, updates):
+    import fcntl
+
     from .training_monitor import atomic_json
 
     with (folder / LOCK).open("a") as lock:
