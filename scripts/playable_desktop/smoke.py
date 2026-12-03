@@ -82,7 +82,7 @@ def check(package, log):
             print(f"{agent}: {decision['notation']}", flush=True)
 
         record = fetch("/api/records", {"moves": moves})
-        assert fetch(f"/api/records/{record['id']}")["moves"] == moves
+        assert fetch(f"/api/records/{record['id']}")["record"]["moves"] == moves
         assert (package / "runtime" / "records.sqlite3").is_file()
         print(f"Passed the game, training snapshot, Arena and record checks on {sys.platform}.", flush=True)
     finally:

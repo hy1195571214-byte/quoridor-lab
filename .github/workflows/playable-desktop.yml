@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: playable-desktop-zip
+  cancel-in-progress: true
+
 jobs:
   smoke:
     name: Playable ZIP (${{ matrix.host }})
