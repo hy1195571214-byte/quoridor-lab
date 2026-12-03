@@ -25,7 +25,6 @@ jobs:
             variant: macOS
     env:
       GH_TOKEN: ${{ github.token }}
-      PIP_CACHE_DIR: ${{ runner.temp }}/quoridor-pip-cache
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
