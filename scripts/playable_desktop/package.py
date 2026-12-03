@@ -20,6 +20,12 @@ VARIANTS = {
         "startup": "双击 `Start-Quoridor-Lab.cmd`。",
         "english_start": "Use the Windows 64-bit installer and enable the Python launcher or PATH. Double-click `Start-Quoridor-Lab.cmd`.",
     },
+    "macOS-Terminal": {
+        "platform": "macOS · Terminal",
+        "python_note": "支持 Apple 芯片和 Intel 芯片，可使用官方的 universal2 安装包。",
+        "startup": "打开解压目录中的 `Start-Here.html`，复制页面上的命令到终端并按回车。校验清单中的路径相对于整个体验包目录。",
+        "english_start": "Open `Start-Here.html` and run the displayed command in Terminal.",
+    },
     "macOS": {
         "platform": "macOS",
         "python_note": "支持 Apple 芯片和 Intel 芯片，可使用官方的 universal2 安装包。",
@@ -64,14 +70,22 @@ def package(source, output, variant):
     )
     files["README.md"] = (TOOLS / "README.md").read_text(encoding="utf-8").format(**VARIANTS[variant]).encode("utf-8")
     files["launch.py"] = (TOOLS / "launch.py").read_bytes()
-    launcher = "Start-Quoridor-Lab.command" if variant == "macOS" else "Start-Quoridor-Lab.cmd"
+    is_mac = variant.startswith("macOS")
+    launcher = "Start-Quoridor-Lab.command" if is_mac else "Start-Quoridor-Lab.cmd"
     script = (TOOLS / launcher).read_text(encoding="ascii")
-    files[launcher] = (script if variant == "macOS" else script.replace("\n", "\r\n")).encode("ascii")
+    if variant == "macOS-Terminal":
+        files["start.sh"] = script.encode("ascii")
+        files = {f"app/{name}": content for name, content in files.items()}
+        files["Start-Here.html"] = (TOOLS / "Start-Here.html").read_bytes()
+    else:
+        files[launcher] = (script if is_mac else script.replace("\n", "\r\n")).encode("ascii")
+
 
     manifest["platform"] = variant
     manifest["source_sha256"] = ORIGINAL_SHA256
     manifest["files"] = {name: digest(content) for name, content in sorted(files.items())}
-    files["PACKAGE_MANIFEST.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+    manifest_name = "app/PACKAGE_MANIFEST.json" if variant == "macOS-Terminal" else "PACKAGE_MANIFEST.json"
+    files[manifest_name] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
     folder = f"{RELEASE}-{variant}"
     output.mkdir(parents=True, exist_ok=True)
     destination = output / f"{folder}.zip"

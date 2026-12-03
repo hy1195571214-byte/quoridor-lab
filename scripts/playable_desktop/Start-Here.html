@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>启动 Quoridor Lab · macOS</title>
+  <style>
+    :root { color-scheme: light; font: 16px/1.6 system-ui, -apple-system, sans-serif; color: #18231d; background: #f3f6f2; }
+    body { margin: 0; }
+    main { width: min(640px, calc(100% - 40px)); margin: clamp(28px, 9vh, 96px) auto; }
+    h1 { font-size: clamp(30px, 6vw, 44px); letter-spacing: -.03em; line-height: 1.15; margin: 0 0 20px; }
+    p { margin: 0 0 16px; }
+    ol { margin: 24px 0 0; padding: 26px 24px 12px 50px; border: 1px solid #d9e1d6; border-radius: 14px; background: #fff; }
+    li { padding: 0 0 17px 3px; }
+    li p { margin: 7px 0 0; }
+    a { color: #205a43; text-underline-offset: 3px; }
+    textarea { box-sizing: border-box; width: 100%; margin: 12px 0 8px; padding: 10px; border: 1px solid #b7c7ba; border-radius: 7px; resize: vertical; color: #18231d; background: #f5f8f5; font: 13px/1.55 ui-monospace, Menlo, monospace; }
+    button { border: 0; border-radius: 7px; background: #225b45; color: #fff; font: inherit; font-weight: 600; padding: 7px 14px; cursor: pointer; }
+    button:disabled { opacity: .55; cursor: default; }
+    #status { display: block; min-height: 1.4em; margin-top: 5px; font-size: 14px; color: #405849; }
+    .aside { color: #405849; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>启动 Quoridor Lab</h1>
+    <p class="aside">适用于 Apple 芯片和 Intel Mac。对弈页面和第 1659 轮模型由本地后端提供。</p>
+    <ol>
+      <li><strong>安装 Python 3.12</strong>
+        <p>如果尚未安装，从官网选择 <a href="https://www.python.org/downloads/release/python-31210/">macOS 64-bit universal2 安装包</a>。</p>
+      </li>
+      <li><strong>把启动命令粘贴到终端</strong>
+        <p>按 ⌘ 空格搜索「终端」。复制下面的命令，在终端粘贴并按回车。</p>
+        <textarea id="command" aria-label="启动命令" spellcheck="false" rows="3" readonly></textarea>
+        <button id="copy" type="button">复制启动命令</button>
+        <span id="status" role="status"></span>
+      </li>
+      <li><strong>打开对弈页面</strong>
+        <p>首次启动会联网安装依赖。终端显示服务已启动后，打开 <a href="http://127.0.0.1:8000/">http://127.0.0.1:8000/</a>。保持终端窗口打开，按 Control+C 停止。</p>
+      </li>
+    </ol>
+    <p class="aside" style="margin-top: 16px">请将这份说明和旁边的 app 文件夹一起保留。</p>
+  </main>
+  <script>
+    const field = document.getElementById("command");
+    const copy = document.getElementById("copy");
+    const status = document.getElementById("status");
+    function quoteForShell(value) {
+      return "'" + value.replaceAll("'", "'\"'\"'") + "'";
+    }
+    if (location.protocol === "file:") {
+      const launcher = decodeURIComponent(new URL("app/start.sh", location.href).pathname);
+      field.value = "/bin/sh " + quoteForShell(launcher);
+      copy.addEventListener("click", async () => {
+        try {
+          if (!navigator.clipboard) throw new Error("Clipboard unavailable");
+          await navigator.clipboard.writeText(field.value);
+          status.textContent = "已复制。请到终端粘贴并按回车。";
+        } catch {
+          field.focus();
+          field.select();
+          status.textContent = document.execCommand("copy")
+            ? "已复制。请到终端粘贴并按回车。"
+            : "已选中命令。按 ⌘C 复制。";
+        }
+      });
+    } else {
+      copy.disabled = true;
+      status.textContent = "请下载并完整解压 ZIP，再打开其中的 Start-Here.html。";
+    }
+  </script>
+</body>
+</html>

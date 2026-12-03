@@ -1,0 +1,43 @@
+name: macOS Terminal playable package
+
+on:
+  push:
+    branches:
+      - release/quoridor-playable-macos-terminal-2026-12-03
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Terminal launcher (${{ matrix.host }})
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [macos-15, macos-15-intel]
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Extract and test the quarantined download
+        shell: bash
+        run: |
+          base="Quoridor-Lab-Playable-2026-12-03"
+          gh release download quoridor-playable-2026-12-03 --pattern "$base.zip"
+          python scripts/playable_desktop/package.py "$base.zip" --output dist --platform macOS-Terminal
+          parent="Quoridor Lab's 测试"
+          archive="dist/$base-macOS-Terminal.zip"
+          package="$parent/$base-macOS-Terminal"
+          quarantine="0083;$(printf '%x' "$(date +%s)");Safari;"
+          xattr -w com.apple.quarantine "$quarantine" "$archive"
+          ditto -x -k "$archive" "$parent"
+          test -f "$package/Start-Here.html"
+          test ! -x "$package/app/start.sh"
+          xattr -w com.apple.quarantine "$quarantine" "$package/app/start.sh"
+          python scripts/playable_desktop/smoke.py "$package"
+          test "$(xattr -p com.apple.quarantine "$package/app/start.sh")" = "$quarantine"

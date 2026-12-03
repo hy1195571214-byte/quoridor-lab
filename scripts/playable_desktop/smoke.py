@@ -19,6 +19,9 @@ def check(package, log):
     origin = f"http://127.0.0.1:{port}"
     if os.name == "nt":
         command = ["cmd.exe", "/d", "/c", "Start-Quoridor-Lab.cmd"]
+    elif (package / "app/start.sh").is_file():
+        package = package / "app"
+        command = ["/bin/sh", str(package / "start.sh")]
     else:
         command = [str(package / "Start-Quoridor-Lab.command")]
     command += ["--port", str(port)]
