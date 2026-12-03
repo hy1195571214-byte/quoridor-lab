@@ -42,7 +42,7 @@ def install_runtime(python, system, machine, torch_version, torch_index, backend
 
         ready.unlink(missing_ok=True)
         print("Preparing the local CPU runtime. The first launch needs internet access.", flush=True)
-        venv.EnvBuilder(with_pip=True).create(ENV_DIR)
+        venv.EnvBuilder(symlinks=system != "Windows", with_pip=True).create(ENV_DIR)
         pip = [str(python), "-X", "utf8", "-m", "pip", "install", "--disable-pip-version-check"]
         index_options = ["--index-url", torch_index] if torch_index else []
         subprocess.run([*pip, f"torch=={torch_version}", *index_options], cwd=ROOT, check=True)
