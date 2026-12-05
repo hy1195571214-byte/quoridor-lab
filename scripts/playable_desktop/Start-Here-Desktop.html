@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>启动 Quoridor Lab</title>
+  <style>
+    :root { color-scheme: light; font: 16px/1.6 system-ui, -apple-system, sans-serif; color: #18231d; background: #f3f6f2; }
+    body { margin: 0; }
+    main { width: min(640px, calc(100% - 40px)); margin: clamp(28px, 9vh, 96px) auto; }
+    h1 { font-size: clamp(30px, 6vw, 44px); letter-spacing: -.03em; line-height: 1.15; margin: 0 0 12px; }
+    p { margin: 0; }
+    .system-picker { display: flex; align-items: center; gap: 10px; margin: 22px 0 16px; }
+    select, textarea { border: 1px solid #b7c7ba; border-radius: 7px; color: #18231d; }
+    select { padding: 6px 10px; background: #fff; font: inherit; }
+    ol { margin: 0; padding: 24px 24px 8px 46px; border: 1px solid #d9e1d6; border-radius: 14px; background: #fff; }
+    li { padding: 0 0 17px 3px; }
+    li p { margin: 6px 0 0; }
+    a { color: #205a43; text-underline-offset: 3px; }
+    textarea { box-sizing: border-box; width: 100%; margin: 12px 0 8px; padding: 10px; resize: vertical; background: #f5f8f5; font: 13px/1.55 ui-monospace, Menlo, Consolas, monospace; }
+    button { border: 0; border-radius: 7px; background: #225b45; color: #fff; font: inherit; font-weight: 600; padding: 7px 14px; cursor: pointer; }
+    button:disabled { opacity: .55; cursor: default; }
+    #status { display: block; margin-top: 5px; }
+    #status:empty { display: none; }
+    .aside, #status { color: #405849; font-size: 14px; }
+    footer { margin-top: 14px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>启动 Quoridor Lab</h1>
+    <p class="aside">Windows x64 与 macOS 共用本地后端和第 1659 轮模型。</p>
+    <div class="system-picker">
+      <label for="system">操作系统</label>
+      <select id="system">
+        <option value="">请选择</option>
+        <option value="windows">Windows x64</option>
+        <option value="macos">macOS</option>
+      </select>
+    </div>
+    <ol>
+      <li><strong>安装 Python 3.12</strong>
+        <p>从 <a href="https://www.python.org/downloads/release/python-31210/">Python 官网</a>下载。<span id="python-note">请选择你的系统查看安装说明。</span></p>
+      </li>
+      <li><strong id="terminal-heading">复制启动命令</strong>
+        <p id="terminal-note">请选择你的系统查看启动命令。</p>
+        <textarea id="command" aria-label="启动命令" spellcheck="false" rows="3" readonly></textarea>
+        <button id="copy" type="button" disabled>复制启动命令</button>
+        <span id="status" role="status"></span>
+      </li>
+      <li><strong>打开对弈页面</strong>
+        <p>首次启动会联网安装依赖。终端显示服务已启动后，打开 <a href="http://127.0.0.1:8000/">http://127.0.0.1:8000/</a>。保持终端窗口打开，按 Ctrl+C 停止。</p>
+      </li>
+    </ol>
+    <footer class="aside">请完整解压 ZIP，并把本页和旁边的 app 文件夹一起保留。</footer>
+  </main>
+  <script>
+    const system = document.getElementById("system");
+    const field = document.getElementById("command");
+    const copy = document.getElementById("copy");
+    const status = document.getElementById("status");
+    const instructions = {
+      windows: {
+        python: "选择 Windows installer (64-bit)，安装时启用 Python Launcher。",
+        terminal: "PowerShell",
+        steps: "在开始菜单搜索 PowerShell。复制下面的命令，粘贴到 PowerShell 并按回车。",
+        shortcut: "Ctrl+C",
+        command() {
+          const url = new URL("app/launch.py", location.href);
+          const path = decodeURIComponent(url.pathname).replace(/^\/(?=[a-z]:\/)/i, "").replaceAll("/", "\\");
+          const launcher = url.hostname ? "\\\\" + url.hostname + path : path;
+          return "py.exe -3.12 '" + launcher.replaceAll("'", "''") + "'";
+        },
+      },
+      macos: {
+        python: "选择 macOS 64-bit universal2 installer，支持 Apple 芯片和 Intel。",
+        terminal: "终端",
+        steps: "按 ⌘ 空格搜索「终端」。复制下面的命令，粘贴到终端并按回车。",
+        shortcut: "⌘C",
+        command() {
+          const launcher = decodeURIComponent(new URL("app/start.sh", location.href).pathname);
+          return "/bin/sh '" + launcher.replaceAll("'", "'\"'\"'") + "'";
+        },
+      },
+    };
+
+    function renderSystem() {
+      const selected = instructions[system.value];
+      document.getElementById("python-note").textContent = selected?.python ?? "请选择你的系统查看安装说明。";
+      document.getElementById("terminal-heading").textContent = selected ? "在 " + selected.terminal + " 运行启动命令" : "复制启动命令";
+      document.getElementById("terminal-note").textContent = selected?.steps ?? "请选择你的系统查看启动命令。";
+      const local = location.protocol === "file:";
+      field.value = local && selected ? selected.command() : "";
+      copy.disabled = !field.value;
+      status.textContent = local ? "" : "请下载并完整解压 ZIP，再从解压目录打开 Start-Here.html。";
+    }
+
+    const platform = navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || "";
+    if (/win/i.test(platform)) system.value = "windows";
+    else if (/mac/i.test(platform)) system.value = "macos";
+    system.addEventListener("change", renderSystem);
+    renderSystem();
+
+    copy.addEventListener("click", async () => {
+      if (!field.value) return;
+      try {
+        if (!navigator.clipboard) throw new Error("Clipboard unavailable");
+        await navigator.clipboard.writeText(field.value);
+        status.textContent = "已复制。";
+      } catch {
+        field.focus();
+        field.select();
+        let copied = false;
+        try { copied = document.execCommand("copy"); } catch {}
+        status.textContent = copied ? "已复制。" : "已选中命令。按 " + instructions[system.value].shortcut + " 复制。";
+      }
+    });
+  </script>
+</body>
+</html>

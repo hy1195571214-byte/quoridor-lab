@@ -9,7 +9,6 @@ import venv
 
 
 ROOT = Path(__file__).resolve().parent
-ENV_DIR = ROOT / ".venv"
 CPU_INDEX = "https://download.pytorch.org/whl/cpu"
 
 RUNTIMES = {
@@ -19,11 +18,11 @@ RUNTIMES = {
 }
 
 
-def install_runtime(python, system, machine, torch_version, torch_index, backend_requirements):
-    ready = ENV_DIR / ".quoridor-runtime"
+def install_runtime(env_dir, python, system, machine, torch_version, torch_index, backend_requirements):
+    ready = env_dir / ".quoridor-runtime"
     version = f"{system} {machine} {platform.python_version()} torch {torch_version}\n"
-    ENV_DIR.mkdir(exist_ok=True)
-    with (ENV_DIR / ".setup.lock").open("a+b") as lock:
+    env_dir.mkdir(parents=True, exist_ok=True)
+    with (env_dir / ".setup.lock").open("a+b") as lock:
         try:
             if system == "Windows":
                 import msvcrt
@@ -42,7 +41,7 @@ def install_runtime(python, system, machine, torch_version, torch_index, backend
 
         ready.unlink(missing_ok=True)
         print("Preparing the local CPU runtime. The first launch needs internet access.", flush=True)
-        venv.EnvBuilder(symlinks=system != "Windows", with_pip=True).create(ENV_DIR)
+        venv.EnvBuilder(symlinks=system != "Windows", with_pip=True).create(env_dir)
         pip = [str(python), "-X", "utf8", "-m", "pip", "install", "--disable-pip-version-check"]
         index_options = ["--index-url", torch_index] if torch_index else []
         subprocess.run([*pip, f"torch=={torch_version}", *index_options], cwd=ROOT, check=True)
@@ -61,8 +60,9 @@ def main():
     if runtime is None:
         raise ValueError(f"This launcher does not support {system} / {machine}.")
 
-    python = ENV_DIR / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    install_runtime(python, system, machine, *runtime)
+    env_dir = ROOT / ".venv" / f"{system.lower()}-{machine}"
+    python = env_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    install_runtime(env_dir, python, system, machine, *runtime)
     print("Open the local address shown below in your browser. Press Ctrl+C to stop.", flush=True)
     return subprocess.call([str(python), "-X", "utf8", str(ROOT / "start.py"), *sys.argv[1:]], cwd=ROOT)
 

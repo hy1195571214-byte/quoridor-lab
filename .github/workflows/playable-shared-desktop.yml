@@ -1,0 +1,62 @@
+name: Shared Windows and macOS playable ZIP
+
+on:
+  push:
+    branches:
+      - release/quoridor-playable-shared-desktop-2026-12-03
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shared-playable-desktop-zip
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Run the guide command on ${{ matrix.host }}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [windows-2022, macos-15, macos-15-intel]
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the shared ZIP
+        shell: bash
+        run: |
+          base="Quoridor-Lab-Playable-2026-12-03"
+          gh release download quoridor-playable-2026-12-03 --pattern "$base.zip"
+          python scripts/playable_desktop/package.py "$base.zip" --output dist --platform Windows-macOS
+      - name: Extract and run the PowerShell command shown in the guide
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "Quoridor-Lab-Playable-2026-12-03-Windows-macOS"
+          $parent = "Quoridor Lab's 测试"
+          Expand-Archive "dist/$name.zip" -DestinationPath $parent
+          python scripts/playable_desktop/smoke.py "$parent/$name" --from-guide
+      - name: Extract and run the macOS command with the download marker
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          name="Quoridor-Lab-Playable-2026-12-03-Windows-macOS"
+          parent="Quoridor Lab's 测试"
+          archive="dist/$name.zip"
+          package="$parent/$name"
+          quarantine="0083;$(printf '%x' "$(date +%s)");Safari;"
+          xattr -w com.apple.quarantine "$quarantine" "$archive"
+          ditto -x -k "$archive" "$parent"
+          test ! -x "$package/app/start.sh"
+          xattr -w com.apple.quarantine "$quarantine" "$package/app/start.sh"
+          python scripts/playable_desktop/smoke.py "$package" --from-guide
+          test "$(xattr -p com.apple.quarantine "$package/app/start.sh")" = "$quarantine"

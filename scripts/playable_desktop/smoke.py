@@ -12,19 +12,25 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 
-def check(package, log):
+def check(package, log, guide_command=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     origin = f"http://127.0.0.1:{port}"
-    if os.name == "nt":
+    if guide_command:
+        package = package / "app"
+        command = (["powershell.exe", "-NoProfile", "-NonInteractive", "-Command"]
+                   if os.name == "nt" else ["/bin/sh", "-c"])
+        command.append(f"{guide_command} --port {port}")
+    elif os.name == "nt":
         command = ["cmd.exe", "/d", "/c", "Start-Quoridor-Lab.cmd"]
     elif (package / "app/start.sh").is_file():
         package = package / "app"
         command = ["/bin/sh", str(package / "start.sh")]
     else:
         command = [str(package / "Start-Quoridor-Lab.command")]
-    command += ["--port", str(port)]
+    if not guide_command:
+        command += ["--port", str(port)]
 
     def request(path, data=None):
         req = Request(origin + path)
@@ -103,7 +109,13 @@ if __name__ == "__main__":
     log_path = package.parent / "launcher.log"
     with log_path.open("wb") as log:
         try:
-            check(package, log)
+            guide_command = None
+            if "--from-guide" in sys.argv[2:]:
+                guide_command = subprocess.check_output(
+                    ["node", str(Path(__file__).with_name("guide-command.mjs")), str(package / "Start-Here.html")],
+                    encoding="utf-8",
+                ).strip()
+            check(package, log, guide_command)
         except Exception:
             print(log_path.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
             raise
