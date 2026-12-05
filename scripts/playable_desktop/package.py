@@ -3,7 +3,7 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import stat
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -13,6 +13,8 @@ REPO = TOOLS.parents[1]
 RELEASE = "Quoridor-Lab-Playable-2026-12-03"
 ORIGINAL_SHA256 = "b818cda5b2b46e1675c1d93762c43934a59cbabf864c8c3b027eb6bd5af43dc2"
 MONITOR = "backend/quoridor_lab/phase1_monitor.py"
+COURSE = "model-data/training-snapshot/course.json"
+SHARED = "Windows-macOS"
 VARIANTS = {
     "Windows-x64": {
         "platform": "Windows x64",
@@ -20,12 +22,7 @@ VARIANTS = {
         "startup": "双击 `Start-Quoridor-Lab.cmd`。",
         "english_start": "Use the Windows 64-bit installer and enable the Python launcher or PATH. Double-click `Start-Quoridor-Lab.cmd`.",
     },
-    "Windows-macOS": {
-        "platform": "Windows x64 / macOS",
-        "python_note": "Windows 选择 64 位安装包并启用 Python Launcher。macOS 选择 universal2 安装包。",
-        "startup": "打开解压目录中的 `Start-Here.html`，将对应系统的命令复制到终端运行。校验清单中的路径相对于体验包目录。",
-        "english_start": "Open `Start-Here.html` and run the command for your operating system.",
-    },
+    SHARED: {},
     "macOS-Terminal": {
         "platform": "macOS · Terminal",
         "python_note": "支持 Apple 芯片和 Intel 芯片，可使用官方的 universal2 安装包。",
@@ -43,6 +40,18 @@ VARIANTS = {
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def export_course_snapshot(content):
+    course = json.loads(content)
+    for stage in course["stages"]:
+        for promotion in stage.get("promotion", {}).values():
+            adjustment = promotion.get("adjustment")
+            if adjustment and (checkpoint := adjustment.get("checkpoint")):
+                path = PurePosixPath(checkpoint)
+                if path.is_absolute():
+                    adjustment["checkpoint"] = path.name
+    return (json.dumps(course, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
 def package(source, output, variant):
@@ -74,16 +83,21 @@ def package(source, output, variant):
         b'    mimetypes.add_type("text/css", ".css")\n',
         1,
     )
-    files["README.md"] = (TOOLS / "README.md").read_text(encoding="utf-8").format(**VARIANTS[variant]).encode("utf-8")
+    if variant == SHARED:
+        files["README.md"] = (TOOLS / "README-desktop.md").read_bytes()
+        files[COURSE] = export_course_snapshot(files[COURSE])
+    else:
+        template = (TOOLS / "README.md").read_text(encoding="utf-8")
+        files["README.md"] = template.format(**VARIANTS[variant]).encode("utf-8")
     files["launch.py"] = (TOOLS / "launch.py").read_bytes()
-    has_guide = variant in {"macOS-Terminal", "Windows-macOS"}
+    has_guide = variant in {"macOS-Terminal", SHARED}
     is_mac = variant.startswith("macOS") or has_guide
     launcher = "Start-Quoridor-Lab.command" if is_mac else "Start-Quoridor-Lab.cmd"
     script = (TOOLS / launcher).read_text(encoding="ascii")
     if has_guide:
         files["start.sh"] = script.encode("ascii")
         files = {f"app/{name}": content for name, content in files.items()}
-        guide = "Start-Here-Desktop.html" if variant == "Windows-macOS" else "Start-Here.html"
+        guide = "Start-Here-Desktop.html" if variant == SHARED else "Start-Here.html"
         files["Start-Here.html"] = (TOOLS / guide).read_bytes()
     else:
         files[launcher] = (script if is_mac else script.replace("\n", "\r\n")).encode("ascii")

@@ -37,6 +37,7 @@ jobs:
           base="Quoridor-Lab-Playable-2026-12-03"
           gh release download quoridor-playable-2026-12-03 --pattern "$base.zip"
           python scripts/playable_desktop/package.py "$base.zip" --output dist --platform Windows-macOS
+          python scripts/playable_desktop/audit_shared_zip.py "dist/$base-Windows-macOS.zip"
       - name: Extract and run the PowerShell command shown in the guide
         if: runner.os == 'Windows'
         shell: pwsh

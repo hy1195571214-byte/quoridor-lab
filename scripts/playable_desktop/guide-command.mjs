@@ -48,7 +48,7 @@ mac.elements.system.value = "macos";
 mac.elements.system.handlers.change();
 assert.equal(mac.elements.command.value, "/bin/sh '/Users/me/Quoridor Lab'\"'\"'s/app/start.sh'");
 await mac.elements.copy.handlers.click();
-assert(mac.elements.command.selected && mac.elements.status.textContent.includes("⌘C"));
+assert(mac.elements.command.selected && mac.elements.status.textContent.includes("Command+C"));
 
 const hosted = loadGuide(new URL("https://example.com/Start-Here.html"), "Windows");
 assert.equal(hosted.elements.copy.disabled, true);

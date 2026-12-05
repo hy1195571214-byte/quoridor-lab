@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>启动 Quoridor Lab</title>
+  <title>Launch Quoridor Lab</title>
   <style>
     :root { color-scheme: light; font: 16px/1.6 system-ui, -apple-system, sans-serif; color: #18231d; background: #f3f6f2; }
     body { margin: 0; }
@@ -28,31 +28,31 @@
 </head>
 <body>
   <main>
-    <h1>启动 Quoridor Lab</h1>
-    <p class="aside">Windows x64 与 macOS 共用本地后端和第 1659 轮模型。</p>
+    <h1>Launch Quoridor Lab</h1>
+    <p class="aside">Windows x64 and macOS share the local backend and round-1659 models.</p>
     <div class="system-picker">
-      <label for="system">操作系统</label>
+      <label for="system">Operating system</label>
       <select id="system">
-        <option value="">请选择</option>
+        <option value="">Select your system</option>
         <option value="windows">Windows x64</option>
         <option value="macos">macOS</option>
       </select>
     </div>
     <ol>
-      <li><strong>安装 Python 3.12</strong>
-        <p>从 <a href="https://www.python.org/downloads/release/python-31210/">Python 官网</a>下载。<span id="python-note">请选择你的系统查看安装说明。</span></p>
+      <li><strong>Install Python 3.12</strong>
+        <p><a href="https://www.python.org/downloads/release/python-31210/">Download Python 3.12</a>. <span id="python-note">Select your operating system for installation instructions.</span></p>
       </li>
-      <li><strong id="terminal-heading">复制启动命令</strong>
-        <p id="terminal-note">请选择你的系统查看启动命令。</p>
-        <textarea id="command" aria-label="启动命令" spellcheck="false" rows="3" readonly></textarea>
-        <button id="copy" type="button" disabled>复制启动命令</button>
+      <li><strong id="terminal-heading">Copy launch command</strong>
+        <p id="terminal-note">Select your operating system to see the launch command.</p>
+        <textarea id="command" aria-label="Launch command" spellcheck="false" rows="3" readonly></textarea>
+        <button id="copy" type="button" disabled>Copy launch command</button>
         <span id="status" role="status"></span>
       </li>
-      <li><strong>打开对弈页面</strong>
-        <p>首次启动会联网安装依赖。终端显示服务已启动后，打开 <a href="http://127.0.0.1:8000/">http://127.0.0.1:8000/</a>。保持终端窗口打开，按 Ctrl+C 停止。</p>
+      <li><strong>Open the game</strong>
+        <p>The first launch downloads dependencies. When the server is ready, open <a href="http://127.0.0.1:8000/">http://127.0.0.1:8000/</a>. Leave the terminal open. Press Ctrl+C to stop the server.</p>
       </li>
     </ol>
-    <footer class="aside">请完整解压 ZIP，并把本页和旁边的 app 文件夹一起保留。</footer>
+    <footer class="aside">Extract the entire ZIP and keep this page next to the <code>app</code> folder.</footer>
   </main>
   <script>
     const system = document.getElementById("system");
@@ -61,9 +61,9 @@
     const status = document.getElementById("status");
     const instructions = {
       windows: {
-        python: "选择 Windows installer (64-bit)，安装时启用 Python Launcher。",
+        python: "Choose Windows installer (64-bit) and enable the Python Launcher.",
         terminal: "PowerShell",
-        steps: "在开始菜单搜索 PowerShell。复制下面的命令，粘贴到 PowerShell 并按回车。",
+        steps: "Open PowerShell from the Start menu. Copy the command below, paste it into PowerShell, and press Enter.",
         shortcut: "Ctrl+C",
         command() {
           const url = new URL("app/launch.py", location.href);
@@ -73,10 +73,10 @@
         },
       },
       macos: {
-        python: "选择 macOS 64-bit universal2 installer，支持 Apple 芯片和 Intel。",
-        terminal: "终端",
-        steps: "按 ⌘ 空格搜索「终端」。复制下面的命令，粘贴到终端并按回车。",
-        shortcut: "⌘C",
+        python: "Choose the macOS 64-bit universal2 installer for Apple silicon or Intel.",
+        terminal: "Terminal",
+        steps: "Press Command+Space and search for Terminal. Copy the command below, paste it into Terminal, and press Enter.",
+        shortcut: "Command+C",
         command() {
           const launcher = decodeURIComponent(new URL("app/start.sh", location.href).pathname);
           return "/bin/sh '" + launcher.replaceAll("'", "'\"'\"'") + "'";
@@ -86,13 +86,13 @@
 
     function renderSystem() {
       const selected = instructions[system.value];
-      document.getElementById("python-note").textContent = selected?.python ?? "请选择你的系统查看安装说明。";
-      document.getElementById("terminal-heading").textContent = selected ? "在 " + selected.terminal + " 运行启动命令" : "复制启动命令";
-      document.getElementById("terminal-note").textContent = selected?.steps ?? "请选择你的系统查看启动命令。";
+      document.getElementById("python-note").textContent = selected?.python ?? "Select your operating system for installation instructions.";
+      document.getElementById("terminal-heading").textContent = selected ? "Run the launch command in " + selected.terminal : "Copy launch command";
+      document.getElementById("terminal-note").textContent = selected?.steps ?? "Select your operating system to see the launch command.";
       const local = location.protocol === "file:";
       field.value = local && selected ? selected.command() : "";
       copy.disabled = !field.value;
-      status.textContent = local ? "" : "请下载并完整解压 ZIP，再从解压目录打开 Start-Here.html。";
+      status.textContent = local ? "" : "Download and extract the ZIP, then open Start-Here.html from the extracted folder.";
     }
 
     const platform = navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || "";
@@ -102,17 +102,21 @@
     renderSystem();
 
     copy.addEventListener("click", async () => {
-      if (!field.value) return;
+      const command = field.value;
+      const selected = instructions[system.value];
+      if (!command || !selected) return;
       try {
         if (!navigator.clipboard) throw new Error("Clipboard unavailable");
-        await navigator.clipboard.writeText(field.value);
-        status.textContent = "已复制。";
+        await navigator.clipboard.writeText(command);
+        if (field.value !== command) return;
+        status.textContent = "Copied.";
       } catch {
+        if (field.value !== command) return;
         field.focus();
         field.select();
         let copied = false;
         try { copied = document.execCommand("copy"); } catch {}
-        status.textContent = copied ? "已复制。" : "已选中命令。按 " + instructions[system.value].shortcut + " 复制。";
+        status.textContent = copied ? "Copied." : "Command selected. Press " + selected.shortcut + " to copy.";
       }
     });
   </script>
