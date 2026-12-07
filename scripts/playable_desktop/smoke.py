@@ -12,7 +12,7 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 
-def check(package, log, guide_command=None):
+def check(package, log, guide_command=None, new_ui=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -64,13 +64,22 @@ def check(package, log, guide_command=None):
                 assert '<div id="root"' in html, route
 
         for suffix, media_type in [("js", "text/javascript"), ("css", "text/css")]:
-            asset = re.search(rf'["\'](/assets/[^"\']+\.{suffix})["\']', html).group(1)
-            with request(asset) as response:
-                assert response.headers.get_content_type() == media_type, asset
+            assets = re.findall(rf'["\'](/assets/[^"\']+\.{suffix})["\']', html)
+            assert assets
+            if new_ui and suffix == "css":
+                assert len(assets) >= 2
+            for asset in assets:
+                with request(asset) as response:
+                    assert response.headers.get_content_type() == media_type, asset
+                    if new_ui and suffix == "js":
+                        assert b"QUORIDOR ARENA" in response.read(), asset
 
         arena = fetch("/arena-results.json")["standings"]
         assert arena["games"] == 50600 and len(arena["ratings"]) == 23
-        course = fetch("/api/training/runs")["phase1_course"]
+        training = fetch("/api/training/runs")
+        if new_ui:
+            assert training["training_controls"] is False
+        course = training["phase1_course"]
         assert course["preview"] and course["phase3"]["round"] == 1659
         assert fetch("/api/training/arena")["phase1_course"]["az_benchmark"]["reference_ratings"]
 
@@ -115,7 +124,7 @@ if __name__ == "__main__":
                     ["node", str(Path(__file__).with_name("guide-command.mjs")), str(package / "Start-Here.html")],
                     encoding="utf-8",
                 ).strip()
-            check(package, log, guide_command)
+            check(package, log, guide_command, new_ui="--new-ui" in sys.argv[2:])
         except Exception:
             print(log_path.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
             raise

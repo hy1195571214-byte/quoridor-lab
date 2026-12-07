@@ -31,13 +31,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Build the shared ZIP
+      - name: Download and audit the published desktop ZIP
         shell: bash
         run: |
-          base="Quoridor-Lab-Playable-2026-12-03"
-          gh release download quoridor-playable-2026-12-03 --pattern "$base.zip"
-          python scripts/playable_desktop/package.py "$base.zip" --output dist --platform Windows-macOS
-          python scripts/playable_desktop/audit_shared_zip.py "dist/$base-Windows-macOS.zip"
+          package="Quoridor-Lab-Playable-2026-12-03-Windows-macOS.zip"
+          gh release download quoridor-playable-2026-12-03 --pattern "$package" --dir dist
+          python scripts/playable_desktop/audit_shared_zip.py "dist/$package"
       - name: Extract and run the PowerShell command shown in the guide
         if: runner.os == 'Windows'
         shell: pwsh
@@ -45,7 +44,7 @@ jobs:
           $name = "Quoridor-Lab-Playable-2026-12-03-Windows-macOS"
           $parent = "Quoridor Lab's 测试"
           Expand-Archive "dist/$name.zip" -DestinationPath $parent
-          python scripts/playable_desktop/smoke.py "$parent/$name" --from-guide
+          python scripts/playable_desktop/smoke.py "$parent/$name" --from-guide --new-ui
       - name: Extract and run the macOS command with the download marker
         if: runner.os == 'macOS'
         shell: bash
@@ -59,5 +58,5 @@ jobs:
           ditto -x -k "$archive" "$parent"
           test ! -x "$package/app/start.sh"
           xattr -w com.apple.quarantine "$quarantine" "$package/app/start.sh"
-          python scripts/playable_desktop/smoke.py "$package" --from-guide
+          python scripts/playable_desktop/smoke.py "$package" --from-guide --new-ui
           test "$(xattr -p com.apple.quarantine "$package/app/start.sh")" = "$quarantine"
